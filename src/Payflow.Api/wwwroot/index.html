@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Payflow — расчёт скидываний</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="app-header">
+    <h1>Payflow</h1>
+    <p class="subtitle">Справедливый расчёт скидываний с минимальным числом переводов</p>
+  </header>
+
+  <main class="layout">
+    <section class="card" aria-labelledby="participants-heading">
+      <div class="card-head">
+        <h2 id="participants-heading">Участники</h2>
+        <span class="badge" id="counter">0 / 100</span>
+      </div>
+
+      <form id="add-form" class="add-form" novalidate>
+        <label class="field grow">
+          <span>Имя</span>
+          <input type="text" id="add-name" maxlength="100" autocomplete="off"
+                 placeholder="Например: Аня" required>
+        </label>
+        <label class="field">
+          <span>Внёс, ₽</span>
+          <input type="number" id="add-amount" min="0" max="999999999" step="1"
+                 placeholder="0" required>
+        </label>
+        <label class="field checkbox">
+          <input type="checkbox" id="add-noshare">
+          <span>Не скидывается</span>
+        </label>
+        <button type="submit" class="btn" id="add-btn">Добавить</button>
+      </form>
+
+      <p class="hint" id="limit-hint" hidden>Достигнут лимит: 100 участников.</p>
+      <p class="error" id="form-error" role="alert" hidden></p>
+
+      <ul class="participants" id="list" aria-live="polite"></ul>
+    </section>
+
+    <section class="card" aria-labelledby="split-heading">
+      <div class="card-head">
+        <h2 id="split-heading">Расчёт</h2>
+        <label class="inline-label">
+          Округление
+          <select id="mode">
+            <option value="up1">вверх до рубля</option>
+            <option value="nearest1">до ближайшего рубля</option>
+            <option value="up10">вверх до 10 ₽</option>
+            <option value="up100">вверх до 100 ₽</option>
+            <option value="up1000">вверх до 1000 ₽</option>
+            <option value="noRounding">без округления</option>
+          </select>
+        </label>
+      </div>
+
+      <button class="btn primary big" id="split-btn">Разделить расходы</button>
+      <p class="error" id="split-error" role="alert" hidden></p>
+      <p class="hint" id="split-info" hidden></p>
+
+      <div id="result" hidden>
+        <h3 class="subheading">Балансы</h3>
+        <table class="balances" id="balances">
+          <thead>
+            <tr><th>Имя</th><th>Внёс</th><th>Должная доля</th><th>Баланс</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+
+        <h3 class="subheading">Переводы</h3>
+        <ul class="transfers" id="transfers"></ul>
+        <p class="hint" id="optimality" role="status"></p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="app-footer">
+    <p>Данные хранятся в локальной базе SQLite. Одинаковые имена — разные участники.</p>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>
