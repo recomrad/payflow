@@ -174,6 +174,123 @@ public class MinimizerTests
         AssertValid(balances, result);
     }
 
+    /// <summary>
+    /// Требование: две прямые исходящие транзакции (A→B, A→C) предпочтительнее
+    /// цепочной (A→B, B→C) при равном числе переводов.
+    ///
+    /// Балансы: A −5, B +3, C +2 (A должен и B, и C).
+    /// Старая схема «звезда с хабом» давала цепочку: A→B 5, B→C 2
+    /// (B — одновременно и получатель, и отправитель).
+    /// Верный выбор: A→B 3, A→C 2 — те же два перевода, без «реле».
+    /// </summary>
+    [Fact]
+    public void Preference_DirectOverChain_NoRelayParticipants()
+    {
+        var balances = new[] { -5L, 3L, 2L };
+        var result = TransactionMinimizer.Minimize(balances);
+
+        Assert.Equal(2, result.Transfers.Count);
+        Assert.Equal(OptimalityStatus.ProvenOptimal, result.Optimality);
+        AssertValid(balances, result);
+
+        // Ни один участник не является одновременно отправителем и получателем.
+        var senders = result.Transfers.Select(t => t.FromIndex).ToHashSet();
+        var receivers = result.Transfers.Select(t => t.ToIndex).ToHashSet();
+        Assert.Empty(senders.Intersect(receivers));
+
+        // Конкретно: A (индекс 0) платит напрямую и B, и C.
+        Assert.Equal(
+            new HashSet<int> { 1, 2 },
+            result.Transfers.Where(t => t.FromIndex == 0).Select(t => t.ToIndex).ToHashSet());
+    }
+
+    /// <summary>
+    /// Один должник и несколько кредиторов: должник — единственный отправитель,
+    /// цепочек «должник → кредитор → кредитор» нет.
+    /// </summary>
+    [Fact]
+    public void Preference_DirectOverChain_OneDebtorManyCreditors()
+    {
+        var balances = new[] { -10L, 3L, 3L, 4L };
+        var result = TransactionMinimizer.Minimize(balances);
+
+        Assert.Equal(3, result.Transfers.Count);
+        Assert.Equal(OptimalityStatus.ProvenOptimal, result.Optimality);
+        AssertValid(balances, result);
+
+        var senders = result.Transfers.Select(t => t.FromIndex).ToHashSet();
+        var receivers = result.Transfers.Select(t => t.ToIndex).ToHashSet();
+        Assert.Empty(senders.Intersect(receivers));
+
+        // Единственный отправитель — должник (индекс 0).
+        Assert.Equal(0, result.Transfers.Select(t => t.FromIndex).Distinct().Single());
+    }
+
+    /// <summary>
+    /// Случайная проверка инварианта «без реле»: в любой сгенерированной
+    /// задаче ни один участник не должен одновременно отправлять и получать.
+    /// </summary>
+    [Fact]
+    public void RandomSweep_NoRelayParticipants()
+    {
+        var rng = new Random(20261102);
+        int checkedCases = 0;
+
+        for (int iter = 0; iter < 500; iter++)
+        {
+            int n = rng.Next(3, 10);
+            var values = new List<long>();
+            long sum = 0;
+            for (int i = 0; i < n - 1; i++)
+            {
+                long v = rng.Next(1, 50) * (rng.Next(2) == 0 ? -1 : 1);
+                values.Add(v);
+                sum += v;
+            }
+
+            values.Add(-sum); // замыкаем сумму в ноль
+            var balances = values.Where(v => v != 0).ToArray();
+            if (balances.Length < 3)
+            {
+                continue;
+            }
+
+            var result = TransactionMinimizer.Minimize(balances);
+            AssertValid(balances, result);
+
+            var senders = result.Transfers.Select(t => t.FromIndex).ToHashSet();
+            var receivers = result.Transfers.Select(t => t.ToIndex).ToHashSet();
+            Assert.Empty(senders.Intersect(receivers));
+            checkedCases++;
+        }
+
+        Assert.True(checkedCases > 100, "Слишком мало итераций проверки");
+    }
+
+    /// <summary>
+    /// Нулевой баланс среди участников: группа содержит «пропущенные» глобальные
+    /// индексы. Проверка, что урегулирование строится по глобальным индексам
+    /// (регрессия: позиционная индексация остатков давала выход за границы
+    /// или неверные суммы).
+    /// </summary>
+    [Fact]
+    public void ZeroBalanceParticipant_GroupWithSkippedIndexes_SettlesDirectly()
+    {
+        var balances = new[] { -5L, 0L, 3L, 2L };
+        var result = TransactionMinimizer.Minimize(balances);
+
+        Assert.Equal(2, result.Transfers.Count);
+        Assert.Equal(OptimalityStatus.ProvenOptimal, result.Optimality);
+        AssertValid(balances, result);
+
+        // Должник (индекс 0) платит напрямую кредиторам (индексы 2 и 3).
+        var senders = result.Transfers.Select(t => t.FromIndex).ToHashSet();
+        var receivers = result.Transfers.Select(t => t.ToIndex).ToHashSet();
+        Assert.Empty(senders.Intersect(receivers));
+        Assert.Equal(new HashSet<int> { 2, 3 },
+            result.Transfers.Where(t => t.FromIndex == 0).Select(t => t.ToIndex).ToHashSet());
+    }
+
     [Fact]
     public void RandomSweep_MatchesBruteForceOptimum_AndBeatsOrEqualsGreedy()
     {
