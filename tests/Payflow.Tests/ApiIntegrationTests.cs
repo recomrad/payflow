@@ -309,4 +309,164 @@ public sealed class ApiIntegrationTests : IDisposable
             Assert.Contains(t.GetProperty("toId").GetString(), ids);
         }
     }
+
+    // ---------- Локальный режим: session / sync / явный расчёт ----------
+
+    [Fact]
+    public async Task Session_ReturnsDevMode_NotAuthenticated()
+    {
+        var resp = await _client.GetAsync("/api/session");
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+        var root = doc.RootElement;
+
+        Assert.False(root.GetProperty("authenticated").GetBoolean());
+        Assert.Equal("dev", root.GetProperty("mode").GetString());
+        Assert.False(root.GetProperty("userId").ValueKind == JsonValueKind.String);
+    }
+
+    [Fact]
+    public async Task Split_ExplicitParticipants_Computes_AndDoesNotPersist()
+    {
+        // Локальный режим: список передаётся в запросе, в базу не попадает.
+        var json = """
+        {
+          "roundingMode": "up1",
+          "participants": [
+            { "name": "Аня",  "paidAmount": 1000 },
+            { "name": "Боря", "paidAmount": 1500 },
+            { "name": "Вера", "paidAmount": 500 }
+          ]
+        }
+        """;
+
+        var resp = await _client.PostAsync("/api/split",
+            new StringContent(json, System.Text.Encoding.UTF8, "application/json"));
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+        var root = doc.RootElement;
+
+        Assert.Equal(3000, root.GetProperty("totalPaid").GetInt64());
+        Assert.Equal(3, root.GetProperty("participants").GetArrayLength());
+        Assert.Equal(1, root.GetProperty("transfers").GetArrayLength());
+
+        var byName = root.GetProperty("participants").EnumerateArray()
+            .ToDictionary(p => p.GetProperty("name").GetString(),
+                          p => p.GetProperty("balanceRub").GetInt64());
+        Assert.Equal(0, byName["Аня"]);
+        Assert.Equal(500, byName["Боря"]);
+        Assert.Equal(-500, byName["Вера"]);
+
+        // В базе данных участников нет — расчёт выполнялся «на лету».
+        var list = await _client.GetAsync("/api/participants");
+        using var listDoc = JsonDocument.Parse(await list.Content.ReadAsStringAsync());
+        Assert.Equal(0, listDoc.RootElement.GetProperty("count").GetInt32());
+    }
+
+    [Fact]
+    public async Task Split_ExplicitParticipants_ValidationErrors_Return400()
+    {
+        async Task<HttpStatusCode> Post(string json)
+        {
+            var resp = await _client.PostAsync("/api/split",
+                new StringContent(json, System.Text.Encoding.UTF8, "application/json"));
+            return resp.StatusCode;
+        }
+
+        Assert.Equal(HttpStatusCode.BadRequest,
+            await Post("""{"participants":[{"name":"","paidAmount":100}]}"""));
+        Assert.Equal(HttpStatusCode.BadRequest,
+            await Post("""{"participants":[{"name":"Аня","paidAmount":-1}]}"""));
+        Assert.Equal(HttpStatusCode.BadRequest,
+            await Post("""{"participants":[{"name":"Аня","paidAmount":1000000000}]}"""));
+
+        var many = string.Join(",",
+            Enumerable.Range(0, 101).Select(i => $"{{\"name\":\"У{i}\",\"paidAmount\":1}}"));
+        Assert.Equal(HttpStatusCode.BadRequest,
+            await Post("{\"participants\":[" + many + "]}"));
+    }
+
+    [Fact]
+    public async Task Sync_ImportsSnapshot_ReplacesExisting()
+    {
+        // До синхронизации в базе уже есть участники (например, созданные
+        // до авторизации — такого быть не должно, но проверяем семантику).
+        await CreateParticipantAsync("Старый1", 10);
+        await CreateParticipantAsync("Старый2", 20);
+
+        var snapshot = """
+        {
+          "participants": [
+            { "name": "Аня", "paidAmount": 1000 },
+            { "name": "Гоша", "paidAmount": 200, "noShare": true }
+          ],
+          "settings": { "roundingMode": "nearest1" }
+        }
+        """;
+
+        var resp = await _client.PostAsync("/api/sync",
+            new StringContent(snapshot, System.Text.Encoding.UTF8, "application/json"));
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+        var root = doc.RootElement;
+
+        var synced = root.GetProperty("participants").EnumerateArray().ToList();
+        Assert.Equal(2, synced.Count);
+        Assert.Contains(synced, p => p.GetProperty("name").GetString() == "Аня");
+        Assert.Contains(synced, p =>
+        {
+            var pName = p.GetProperty("name").GetString();
+            return pName == "Гоша" && p.GetProperty("noShare").GetBoolean();
+        });
+
+        // В базе теперь ТОЛЬКО участники снапшота, «старые» удалены.
+        var list = await _client.GetAsync("/api/participants");
+        using var listDoc = JsonDocument.Parse(await list.Content.ReadAsStringAsync());
+        var names = listDoc.RootElement.GetProperty("participants").EnumerateArray()
+            .Select(p => p.GetProperty("name").GetString()!)
+            .ToHashSet();
+        Assert.Equal(new HashSet<string> { "Аня", "Гоша" }, names);
+        Assert.False(names.Contains("Старый1"));
+
+        // Настройки из снапшота применены.
+        var settings = await _client.GetAsync("/api/settings");
+        using var settingsDoc = JsonDocument.Parse(await settings.Content.ReadAsStringAsync());
+        Assert.Equal("nearest1", settingsDoc.RootElement.GetProperty("roundingMode").GetString());
+    }
+
+    [Fact]
+    public async Task Sync_EmptyParticipants_ClearsEvent()
+    {
+        await CreateParticipantAsync("Аня", 1000);
+
+        var resp = await _client.PostAsync("/api/sync",
+            new StringContent("""{"participants":[]}""",
+                System.Text.Encoding.UTF8, "application/json"));
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+
+        var list = await _client.GetAsync("/api/participants");
+        using var listDoc = JsonDocument.Parse(await list.Content.ReadAsStringAsync());
+        Assert.Equal(0, listDoc.RootElement.GetProperty("count").GetInt32());
+    }
+
+    [Fact]
+    public async Task Sync_TooManyParticipants_Returns400_AndKeepsData()
+    {
+        await CreateParticipantAsync("Аня", 1000);
+
+        var many = string.Join(",",
+            Enumerable.Range(0, 101).Select(i => $"{{\"name\":\"У{i}\",\"paidAmount\":1}}"));
+        var resp = await _client.PostAsync("/api/sync",
+            new StringContent("{\"participants\":[" + many + "]}",
+                System.Text.Encoding.UTF8, "application/json"));
+        Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
+
+        // База не изменена: прежний участник на месте.
+        var list = await _client.GetAsync("/api/participants");
+        using var listDoc = JsonDocument.Parse(await list.Content.ReadAsStringAsync());
+        var names = listDoc.RootElement.GetProperty("participants").EnumerateArray()
+            .Select(p => p.GetProperty("name").GetString()!)
+            .ToList();
+        Assert.Equal(new[] { "Аня" }, names);
+    }
 }

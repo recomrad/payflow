@@ -21,16 +21,75 @@ public sealed class SplitService
         _participants = participants;
     }
 
+    /// <summary>
+    /// Расчёт для сохранённых участников мероприятия ИЛИ для явного списка
+    /// из запроса (локальный режим: список НЕ сохраняется в базе).
+    /// </summary>
     public SplitResponse Compute(Guid eventId, SplitRequest request)
     {
         var mode = ParseMode(request.RoundingMode);
         var budget = BudgetOf(request.ExactBudgetMs);
+
+        if (request.Participants is not null)
+        {
+            return ComputeExplicit(request.Participants, mode, budget);
+        }
 
         var stored = _participants.List(eventId).ToList();
         var inputs = stored
             .Select(p => new ParticipantInput(p.Id, p.Name, p.PaidAmount, p.NoShare))
             .ToList();
 
+        var meta = stored.ToDictionary(p => p.Id, p => (Name: p.Name, NoShare: p.NoShare));
+        return ComputeCore(inputs, mode, budget, meta);
+    }
+
+    /// <summary>
+    /// Расчёт по явным участникам из запроса: валидация как при создании,
+    /// идентификаторы назначаются на лету, в базу ничего не пишется.
+    /// </summary>
+    private static SplitResponse ComputeExplicit(
+        List<SnapshotParticipant> list,
+        RoundingMode mode,
+        TimeSpan? budget)
+    {
+        if (list.Count > ParticipantInput.MaxParticipants)
+        {
+            throw new ValidationException(
+                $"Слишком много участников: максимум {ParticipantInput.MaxParticipants}.");
+        }
+
+        var inputs = new List<ParticipantInput>(list.Count);
+        var meta = new Dictionary<Guid, (string Name, bool NoShare)>(list.Count);
+
+        foreach (var p in list)
+        {
+            var name = (p.Name ?? string.Empty).Trim();
+            if (!ParticipantInput.TryValidateName(name, out var nameError))
+            {
+                throw new ValidationException(nameError);
+            }
+
+            long amount = p.PaidAmount ?? 0;
+            if (!ParticipantInput.TryValidateAmount(amount, out var amountError))
+            {
+                throw new ValidationException(amountError);
+            }
+
+            var id = Guid.NewGuid();
+            inputs.Add(new ParticipantInput(id, name, amount, p.NoShare));
+            meta[id] = (name, p.NoShare);
+        }
+
+        return ComputeCore(inputs, mode, budget, meta);
+    }
+
+    private static SplitResponse ComputeCore(
+        List<ParticipantInput> inputs,
+        RoundingMode mode,
+        TimeSpan? budget,
+        IReadOnlyDictionary<Guid, (string Name, bool NoShare)> meta)
+    {
         SplitCalculation calc;
         try
         {
@@ -45,12 +104,10 @@ public sealed class SplitService
             throw new ValidationException(ex.Message);
         }
 
-        var byId = stored.ToDictionary(p => p.Id);
-
         var per = new List<ParticipantSplitDto>(calc.Participants.Count);
         foreach (var info in calc.Participants)
         {
-            if (!byId.TryGetValue(info.ParticipantId, out var p))
+            if (!meta.TryGetValue(info.ParticipantId, out var p))
             {
                 continue; // внешний идентификатор из ядра; в API такой ситуации нет
             }
@@ -67,15 +124,15 @@ public sealed class SplitService
         var transfers = new List<TransferDto>(calc.Transactions.Count);
         foreach (var t in calc.Transactions)
         {
-            if (!byId.TryGetValue(t.FromParticipantId, out var from) ||
-                !byId.TryGetValue(t.ToParticipantId, out var to))
+            if (!meta.TryGetValue(t.FromParticipantId, out var from) ||
+                !meta.TryGetValue(t.ToParticipantId, out var to))
             {
                 continue;
             }
 
             transfers.Add(new TransferDto(
-                from.Id, from.Name,
-                to.Id, to.Name,
+                t.FromParticipantId, from.Name,
+                t.ToParticipantId, to.Name,
                 SplitCalculation.RoundedAmount(t, mode)));
         }
 

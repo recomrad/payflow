@@ -14,6 +14,36 @@ public static class PayflowEndpoints
     {
         var api = app.MapGroup("/api").WithTags("Payflow");
 
+        // ---- Состояние сессии: авторизован ли пользователь ----
+        // v1: внешняя авторизация (Яндекс ID, OAuth 2.0) не настроена —
+        // режим разработки, данные хранит клиент в localStorage браузера.
+        // После включения OAuth этот же эндпоинт будет отдавать
+        // authenticated=true и данные будут жить в базе (см. /api/sync).
+        api.MapGet("/session", () =>
+        {
+            var info = new SessionInfo
+            {
+                Authenticated = false,
+                Mode = "dev",
+                UserId = null,
+                UserName = null,
+            };
+            return Results.Ok(info);
+        })
+        .WithName("Session")
+        .Produces<SessionInfo>(StatusCodes.Status200OK);
+
+        // ---- Синхронизация снапшота localStorage → база ----
+        api.MapPost("/sync", (SyncRequest payload, IAppScope scope, SyncService svc) =>
+        {
+            var s = scope.Resolve(default);
+            var result = svc.Import(s, payload);
+            return Results.Ok(result);
+        })
+        .WithName("Sync")
+        .Produces<SyncResponse>(StatusCodes.Status200OK)
+        .ProducesProblem(StatusCodes.Status400BadRequest);
+
         // ---- Сводка: мероприятие + участники (для отображения списка) ----
         api.MapGet("/participants", (IAppScope scope, ParticipantService svc) =>
         {

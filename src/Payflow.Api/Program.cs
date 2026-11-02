@@ -16,6 +16,7 @@ builder.Services.AddDbContext<PayflowDbContext>(o => o.UseSqlite(connectionStrin
 builder.Services.AddScoped<ParticipantService>();
 builder.Services.AddScoped<SplitService>();
 builder.Services.AddScoped<SettingsService>();
+builder.Services.AddScoped<SyncService>();
 // Режим разработки: один локальный пользователь (до внешней авторизации).
 builder.Services.AddScoped<IAppScope, LocalAppScope>();
 

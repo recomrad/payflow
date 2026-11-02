@@ -26,11 +26,59 @@ public sealed record UpdateParticipantPayload
     public bool? NoShare { get; init; }
 }
 
-/// <summary>Запрос расчёта: режим округления (опционально — бюджет точного поиска, мс).</summary>
+/// <summary>
+/// Запрос расчёта: режим округления (опционально — бюджет точного поиска, мс).
+/// Если передан <see cref="Participants"/> — расчёт выполняется для этого явного
+/// списка БЕЗ сохранения в базу (локальный режим неавторизованного клиента);
+/// если нет — для сохранённых участников мероприятия.
+/// </summary>
 public sealed record SplitRequest
 {
     public string? RoundingMode { get; init; }
     public int? ExactBudgetMs { get; init; }
+    public List<SnapshotParticipant>? Participants { get; init; }
+}
+
+/// <summary>Участник в явном списке для расчёта и в снапшоте синхронизации.</summary>
+public sealed record SnapshotParticipant
+{
+    public string? Name { get; init; }
+    public long? PaidAmount { get; init; }
+    public bool NoShare { get; init; }
+}
+
+/// <summary>
+/// Снапшот локальных данных клиента (JSON из localStorage браузера).
+/// При авторизации фронтенд отправляет его на <c>POST /api/sync</c> —
+/// сервер заменяет сохранённые данные пользователя этим снапшотом.
+/// </summary>
+public sealed record SyncRequest
+{
+    public List<SnapshotParticipant>? Participants { get; init; }
+    public UpdateSettingsPayload? Settings { get; init; }
+}
+
+/// <summary>Ответ синхронизации: созданные участники (с Id) и настройки.</summary>
+public sealed record SyncResponse
+{
+    public required List<ParticipantDto> Participants { get; init; }
+    public required SettingsDto Settings { get; init; }
+}
+
+/// <summary>
+/// Состояние сессии для клиента.
+/// <c>Authenticated = false</c> (режим «dev», OAuth не настроен) — данные
+/// хранит сам клиент (localStorage браузера); сервер выступает только
+/// расчётным движком. <c>Authenticated = true</c> — данные хранятся на
+/// сервере в базе данных.
+/// </summary>
+public sealed record SessionInfo
+{
+    public required bool Authenticated { get; init; }
+    /// <summary>"dev" — режим разработки без авторизации; "auth" — внешняя OAuth-сессия.</summary>
+    public required string Mode { get; init; }
+    public Guid? UserId { get; init; }
+    public string? UserName { get; init; }
 }
 
 /// <summary>Статус минимизации переводов для клиента.</summary>
