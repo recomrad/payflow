@@ -181,6 +181,7 @@ function renderList() {
       const flag = document.createElement("span");
       flag.className = "flag";
       flag.textContent = "!";
+      flag.title = "Не скидывается";
       li.appendChild(flag);
     }
 
