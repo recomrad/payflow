@@ -40,10 +40,6 @@ body {
   align-items: start;
 }
 
-@media (max-width: 820px) {
-  .layout { grid-template-columns: 1fr; }
-}
-
 .card {
   background: var(--card);
   border: 1px solid var(--border);
@@ -75,7 +71,7 @@ body {
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
-  align-items: flex-end;
+  align-items: center;
 }
 
 .field { display: flex; flex-direction: column; gap: 4px; font-size: 0.9rem; color: var(--muted); }
@@ -88,7 +84,7 @@ body {
   color: var(--text);
   min-width: 90px;
 }
-.field.checkbox { flex-direction: row; align-items: center; gap: 6px; color: var(--text); }
+.field.checkbox { flex-direction: row; align-items: center; gap: 6px; color: var(--text); flex: 1 1 auto; }
 
 input:focus, select:focus, button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 
@@ -123,7 +119,7 @@ input:focus, select:focus, button:focus { outline: 2px solid var(--accent); outl
   padding: 8px 10px;
 }
 
-.participant .name { font-weight: 600; flex: 1 1 120px; }
+.participant .name { font-weight: 600; flex: 1 1 auto; }
 .participant .amount { color: var(--muted); }
 .participant .flag {
   background: #fdf1e0;
@@ -166,3 +162,12 @@ td.zero { color: var(--muted); }
 .transfer .sum::before { content: ""; }
 
 .app-footer { text-align: center; color: var(--muted); font-size: 0.85rem; padding: 16px; }
+
+
+
+
+@media (max-width: 860px) {
+  .layout { grid-template-columns: 1fr; }
+  .add-form { align-items: flex-end; }
+  .field.checkbox { height: 35px; flex: inherit; }
+}

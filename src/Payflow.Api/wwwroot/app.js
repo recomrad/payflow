@@ -180,7 +180,7 @@ function renderList() {
     if (p.noShare) {
       const flag = document.createElement("span");
       flag.className = "flag";
-      flag.textContent = "не скидывается";
+      flag.textContent = "!";
       li.appendChild(flag);
     }
 
