@@ -426,7 +426,6 @@ public sealed class ApiIntegrationTests : IDisposable
             .Select(p => p.GetProperty("name").GetString()!)
             .ToHashSet();
         Assert.Equal(new HashSet<string> { "Аня", "Гоша" }, names);
-        Assert.False(names.Contains("Старый1"));
 
         // Настройки из снапшота применены.
         var settings = await _client.GetAsync("/api/settings");
