@@ -128,6 +128,7 @@ input:focus, select:focus, button:focus { outline: 2px solid var(--accent); outl
   padding: 2px 8px;
   border-radius: 999px;
   white-space: nowrap;
+  user-select: none;
 }
 
 .participant .actions { display: flex; gap: 6px; }
