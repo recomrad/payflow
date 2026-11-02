@@ -8,6 +8,8 @@ using Payflow.Core;
 
 var builder = WebApplication.CreateBuilder(args);
 
+builder.Services.AddSystemd();
+
 var connectionString = builder.Configuration.GetConnectionString("Payflow")
                        ?? "Data Source=payflow.db";
 
