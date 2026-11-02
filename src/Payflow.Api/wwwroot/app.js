@@ -57,6 +57,94 @@ function validateAmount(raw) {
   return null;
 }
 
+// ---------- Режим хранения данных ----------
+//
+// "local"  — пользователь НЕ авторизован: данные (участники, настройки)
+//            хранятся в localStorage браузера в виде JSON. Сервер при этом
+//            используется только как расчётный движок: POST /api/split
+//            принимает явный список участников и ничего не сохраняет.
+//            При будущей авторизации (OAuth 2.0, Яндекс ID) снапшот
+//            переносится в базу: POST /api/sync.
+//
+// "server" — пользователь авторизован: данные живут в базе на сервере,
+//            CRUD идёт через /api/participants, /api/settings.
+//
+// Режим определяется при старте по ответу GET /api/session.
+
+let dataMode = "local";
+let sessionInfo = { authenticated: false, mode: "dev", userId: null, userName: null };
+
+const LS_KEY = "payflow.local.v1";
+
+function newLocalId() {
+  if (window.crypto && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return "id-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
+}
+
+function defaultLocalData() {
+  return { version: 1, participants: [], settings: { roundingMode: "up1" } };
+}
+
+// Чтение снапшота из localStorage с защитой от повреждённого JSON
+// и неизвестной формы: битые записи отбрасываются, а не ломают приложение.
+function readLocal() {
+  try {
+    const raw = localStorage.getItem(LS_KEY);
+    if (!raw) return defaultLocalData();
+    const data = JSON.parse(raw);
+    const out = defaultLocalData();
+    if (Array.isArray(data.participants)) {
+      out.participants = data.participants
+        .filter(p => p && typeof p === "object")
+        .map(p => ({
+          id: (typeof p.id === "string" && p.id) || newLocalId(),
+          name: String(p.name ?? ""),
+          paidAmount: Number.isFinite(p.paidAmount) ? Number(p.paidAmount) : 0,
+          noShare: Boolean(p.noShare),
+        }));
+    }
+    if (data.settings && typeof data.settings.roundingMode === "string") {
+      out.settings.roundingMode = data.settings.roundingMode;
+    }
+    return out;
+  } catch {
+    return defaultLocalData();
+  }
+}
+
+// Запись снапшота в localStorage. Клиентские id намеренно НЕ сохраняются —
+// в снапшоте участвуют только бизнес-поля (имя, сумма, флаг); идентификатор
+// на сервере присваивается при синхронизации.
+function writeLocal() {
+  const payload = {
+    version: 1,
+    participants: participants.map(p => ({
+      name: p.name,
+      paidAmount: p.paidAmount,
+      noShare: p.noShare,
+    })),
+    settings: { roundingMode: $("#mode").value },
+  };
+  localStorage.setItem(LS_KEY, JSON.stringify(payload));
+}
+
+// Перенос снапшота localStorage → база при авторизации.
+// Сервер ЗАМЕНЯЕТ сохранённых участников снапшотом и применяет настройки.
+async function syncLocalData() {
+  const data = readLocal();
+  const payload = {
+    participants: data.participants.map(p => ({
+      name: p.name,
+      paidAmount: p.paidAmount,
+      noShare: p.noShare,
+    })),
+    settings: data.settings,
+  };
+  await api("/api/sync", { method: "POST", body: JSON.stringify(payload) });
+}
+
 // ---------- Состояние ----------
 
 let participants = [];
@@ -162,6 +250,17 @@ function renderEditForm(li, p) {
     if (nameErr || amountErr) return;
 
     try {
+      if (dataMode === "local") {
+        const target = participants.find(x => x.id === p.id);
+        if (!target) return;
+        target.name = nameInput.value.trim();
+        target.paidAmount = Number(amountInput.value);
+        target.noShare = noshare.checked;
+        writeLocal();
+        renderList();
+        return;
+      }
+
       await api(`/api/participants/${p.id}`, {
         method: "PATCH",
         body: JSON.stringify({
@@ -183,46 +282,78 @@ function renderEditForm(li, p) {
 }
 
 async function loadParticipants() {
+  if (dataMode === "local") {
+    const data = readLocal();
+    participants = data.participants;
+    if (data.settings.roundingMode && $("#mode").value !== data.settings.roundingMode) {
+      $("#mode").value = data.settings.roundingMode;
+    }
+    renderList();
+    return;
+  }
+
   const data = await api("/api/participants");
   participants = data.participants;
   maxParticipants = data.maxParticipants;
   renderList();
 }
 
-async function addParticipant(name, amount, noShare) {
-  const created = await api("/api/participants", {
-    method: "POST",
-    body: JSON.stringify({
-      name: name.trim(),
-      paidAmount: Number(amount),
-      noShare,
-    }),
-  });
-  await loadParticipants();
-  return created;
+function addParticipant(name, amount, noShare) {
+  if (dataMode === "local") {
+    participants.push({ id: newLocalId(), name, paidAmount: amount, noShare });
+    writeLocal();
+    renderList();
+    return;
+  }
+  return (async () => {
+    await api("/api/participants", {
+      method: "POST",
+      body: JSON.stringify({
+        name: name.trim(),
+        paidAmount: Number(amount),
+        noShare,
+      }),
+    });
+    await loadParticipants();
+  })();
 }
 
 async function removeParticipant(id) {
   if (!window.confirm("Удалить участника?")) return;
+  if (dataMode === "local") {
+    participants = participants.filter(p => p.id !== id);
+    writeLocal();
+    renderList();
+    return;
+  }
   await api(`/api/participants/${id}`, { method: "DELETE" });
   await loadParticipants();
 }
 
-// ---------- Расчёт ----------
+// ---------- Настройки ----------
 
 async function loadSettings() {
+  if (dataMode === "local") {
+    return; // режим округления уже подставлен в loadParticipants()
+  }
   const s = await api("/api/settings");
   if (s.roundingMode) {
     $("#mode").value = s.roundingMode;
   }
 }
 
-async function saveSettings() {
-  await api("/api/settings", {
+function saveSettings() {
+  if (dataMode === "local") {
+    writeLocal(); // актуальный режим округления попадает в снапшот
+    return;
+  }
+  return api("/api/settings", {
     method: "PUT",
     body: JSON.stringify({ roundingMode: $("#mode").value }),
   });
 }
+
+// ---------- Расчёт ----------
 
 function renderSplitResult(data) {
   const root = data;
@@ -297,9 +428,19 @@ async function doSplit() {
   $("#split-btn").disabled = true;
   try {
     await saveSettings();
+    const body = { roundingMode: $("#mode").value };
+    if (dataMode === "local") {
+      // Локальный режим: список передаётся в запросе, сервер только
+      // считает и ответ возвращает тем же списком — без записи в базу.
+      body.participants = participants.map(p => ({
+        name: p.name,
+        paidAmount: p.paidAmount,
+        noShare: p.noShare,
+      }));
+    }
     const data = await api("/api/split", {
       method: "POST",
-      body: JSON.stringify({ roundingMode: $("#mode").value }),
+      body: JSON.stringify(body),
     });
     renderSplitResult(data);
   } catch (e) {
@@ -327,7 +468,7 @@ $("#add-form").addEventListener("submit", async (e) => {
   }
 
   try {
-    await addParticipant(name, amount, $("#add-noshare").checked);
+    await addParticipant(name, Number(amount), $("#add-noshare").checked);
     $("#add-form").reset();
     show($("#form-error"), "");
     $("#add-name").focus();
@@ -338,9 +479,41 @@ $("#add-form").addEventListener("submit", async (e) => {
 
 $("#split-btn").addEventListener("click", doSplit);
 
+$("#mode").addEventListener("change", () => {
+  if (dataMode === "local") writeLocal();
+});
+
 // ---------- Старт ----------
 
+function updateStorageHint() {
+  show($("#storage-hint"), dataMode === "local"
+    ? "Данные хранятся в этом браузере (localStorage). После входа в аккаунт они будут перенесены на сервер."
+    : "Данные хранятся на сервере.");
+}
+
 (async function init() {
+  try {
+    sessionInfo = await api("/api/session");
+    dataMode = sessionInfo.authenticated ? "server" : "local";
+  } catch (e) {
+    // Сервер недоступен: расчёты невозможны (движок на сервере).
+    show($("#form-error"), "Не удалось подключиться к серверу: " + e.message);
+    return;
+  }
+
+  if (dataMode === "server" && localStorage.getItem(LS_KEY)) {
+    // Авторизация: переносим локальный снапшот в базу и очищаем его.
+    try {
+      await syncLocalData();
+    } catch (e) {
+      show($("#form-error"), "Не удалось синхронизировать данные: " + e.message);
+      return;
+    }
+    localStorage.removeItem(LS_KEY);
+  }
+
+  updateStorageHint();
+
   try {
     await loadParticipants();
     await loadSettings();
