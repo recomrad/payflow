@@ -237,11 +237,15 @@ Frontend показывает соответствующую подпись по
    `/api/auth/callback?code=…&state=…` (при отказе — `?error=…`,
    сервер показывает текст в баннере `/ ?auth_error=…`).
 3. Сервер сверяет `state` из query с cookie (сравнение без раннего
-   выхода, защита от timing-атаки) и удаляет cookie (state одноразов),
-   обменивает `code` на токен (`POST https://oauth.yandex.ru/token`,
-   в ответе — `access_token` и `user_id`) и запрашивает профиль
-   (`GET https://login.yandex.ru/info`, Bearer; шаг не критичен — при
-   недоступности вход выполняется без имени).
+   выхода, защита от timing-атаки) и удаляет cookie (state одноразов).
+   Затем `POST https://oauth.yandex.ru/token` (в ответе — только
+   `access_token`, `expires_in`, `refresh_token`, `scope`,
+   `token_type`; данных пользователя в этом ответе **нет**) и запрос
+   профиля `GET https://login.yandex.ru/info` с заголовком
+   `Authorization: OAuth <token>`: оттуда берётся стабильный `id`
+   пользователя (обязательно — без него вход не возможен, чтобы не
+   создавать дубликаты учётных записей), а при соответствующих правах
+   приложения — имя (`real_name`) и email (`emails`/`default_email`).
 4. По паре `Provider + ProviderUserId` сервер **находит или создаёт**
    внутреннего `User` (+ запись `ExternalLogin`, + мероприятие
    «Совместные расходы»); при повторном входе имя обновляется из
