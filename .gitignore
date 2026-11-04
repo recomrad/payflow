@@ -16,3 +16,4 @@ obj/
 ## Test results
 TestResults/
 coverage*.json
+/src/Payflow.Api/appsettings.Development.json
