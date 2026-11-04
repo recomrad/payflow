@@ -6,17 +6,22 @@ using Payflow.Core;
 namespace Payflow.Api.Services;
 
 /// <summary>
-/// CRUD участников мероприятия. Все проверки — на сервере:
-/// лимит 100 участников, имя 1..100 символов, сумма 0..999_999_999 ₽,
-/// целые рубли. Одинаковые имена разрешены: ключ — внутренний Id.
+/// CRUD участников конкретного мероприятия (операции получают eventId;
+/// права владельца на мероприятие проверяет <see cref="EventService"/>).
+/// Все проверки — на сервере: лимит 100 участников, имя 1..100 символов,
+/// сумма 0..999_999_999 ₽, целые рубли. Одинаковые имена разрешены:
+/// ключ — внутренний Id. Изменение состава обновляет «время изменения»
+/// мероприятия (сортировка списка).
 /// </summary>
 public sealed class ParticipantService
 {
     private readonly PayflowDbContext _db;
+    private readonly EventService _events;
 
-    public ParticipantService(PayflowDbContext db)
+    public ParticipantService(PayflowDbContext db, EventService events)
     {
         _db = db;
+        _events = events;
     }
 
     /// <summary>Список участников в порядке отображения.</summary>
@@ -28,7 +33,7 @@ public sealed class ParticipantService
             .ToList();
     }
 
-    public EventParticipant Create(IAppScope scope, CreateParticipantPayload payload)
+    public EventParticipant Create(Guid eventId, CreateParticipantPayload payload)
     {
         var name = (payload.Name ?? string.Empty).Trim();
         if (!ParticipantInput.TryValidateName(name, out var nameError))
@@ -42,7 +47,7 @@ public sealed class ParticipantService
             throw new ValidationException(amountError);
         }
 
-        int count = _db.EventParticipants.Count(p => p.EventId == scope.Event.Id);
+        int count = _db.EventParticipants.Count(p => p.EventId == eventId);
         if (count >= ParticipantInput.MaxParticipants)
         {
             throw new ValidationException(
@@ -50,7 +55,7 @@ public sealed class ParticipantService
         }
 
         int maxPosition = _db.EventParticipants
-            .Where(p => p.EventId == scope.Event.Id)
+            .Where(p => p.EventId == eventId)
             .Max(p => (int?)p.Position) ?? -1;
 
         var p = new EventParticipant
@@ -59,11 +64,12 @@ public sealed class ParticipantService
             PaidAmount = amount,
             NoShare = payload.NoShare,
             Position = maxPosition + 1,
-            EventId = scope.Event.Id,
+            EventId = eventId,
         };
 
         _db.EventParticipants.Add(p);
         _db.SaveChanges();
+        _events.Touch(eventId);
         return p;
     }
 
@@ -97,6 +103,7 @@ public sealed class ParticipantService
         }
 
         _db.SaveChanges();
+        _events.Touch(eventId);
         return p;
     }
 
@@ -105,6 +112,7 @@ public sealed class ParticipantService
         var p = Find(eventId, participantId);
         _db.EventParticipants.Remove(p);
         _db.SaveChanges();
+        _events.Touch(eventId);
     }
 
     private EventParticipant Find(Guid eventId, Guid participantId)

@@ -3,7 +3,7 @@ namespace Payflow.Api.Data;
 /// <summary>
 /// Внутренний пользователь приложения. Постоянный UserId — GUID, не зависит
 /// от отображаемого имени, email и данных внешнего провайдера.
-/// Пароли не хранятся: авторизация — внешняя (в перспективе Яндекс ID),
+/// Пароли не хранятся: авторизация — внешняя (Яндекс ID),
 /// сессия — защищённая cookie.
 /// </summary>
 public class User
@@ -35,15 +35,19 @@ public class ExternalLogin
 }
 
 /// <summary>
-/// Мероприание (совместные расходы). Данные одного мероприятия отделены
-/// от данных другого; владелец — внутренний пользователь.
+/// Мероприятие (совместные расходы) — отдельный независимый расчёт.
+/// У одного пользователя может быть несколько мероприятий; данные одного
+/// мероприятия отделены от данных другого; владелец — внутренний пользователь.
 /// </summary>
 public class ExpenseEvent
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    /// <summary>Отображаемое название (1..100), не является идентификатором.</summary>
     public string Name { get; set; } = "Мероприятие";
     public Guid OwnerUserId { get; set; }
     public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
+    /// <summary>Время последнего изменения (название, участники, настройки) — для сортировки списка.</summary>
+    public DateTime UpdatedAtUtc { get; set; } = DateTime.UtcNow;
 
     public User Owner { get; set; } = null!;
     public ICollection<EventParticipant> Participants { get; set; } = new List<EventParticipant>();
@@ -69,14 +73,14 @@ public class EventParticipant
 }
 
 /// <summary>
-/// Настройки пользователя (ключ/значение). Хранит режим округления и
+/// Настройки мероприятия (ключ/значение). Хранит режим округления и
 /// подобные параметры; чувствительных данных не содержит.
-/// Пер-пользовательские: ключ — пара (UserId, Key), пользователи не видят
-/// настроек друг друга.
+/// Пер-мероприятие: ключ — пара (EventId, Key); у каждого расчёта —
+/// собственные настройки. Удаляются вместе с мероприятием (каскад).
 /// </summary>
 public class AppSetting
 {
-    public Guid UserId { get; set; }
+    public Guid EventId { get; set; }
     public string Key { get; set; } = "";
     public string Value { get; set; } = "";
 }

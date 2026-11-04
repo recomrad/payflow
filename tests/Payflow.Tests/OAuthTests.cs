@@ -205,9 +205,9 @@ public sealed class OAuthTests : IDisposable
         Assert.Equal("Иван Иванов", s.UserName);
         Assert.NotNull(s.UserId);
 
-        var list = JsonDocument.Parse((await (await client.GetAsync("/api/participants")).Content.ReadAsStringAsync())).RootElement;
-        Assert.Equal("Совместные расходы", list.GetProperty("event").GetProperty("name").GetString());
-        Assert.Equal(0, list.GetProperty("count").GetInt32());
+        var list = JsonDocument.Parse((await (await client.GetAsync("/api/events")).Content.ReadAsStringAsync())).RootElement;
+        Assert.Equal(1, list.GetArrayLength());
+        Assert.Equal("Совместные расходы", list[0].GetProperty("name").GetString());
 
         Assert.Equal(1L, PayflowTestApp.TableCount(_dbPath, "Users"));
         Assert.Equal(1L, PayflowTestApp.TableCount(_dbPath, "ExpenseEvents"));
@@ -247,21 +247,28 @@ public sealed class OAuthTests : IDisposable
         Assert.Equal("Иван Иванов", u1.UserName);
         Assert.Equal("Петро Петинов", u2.UserName);
 
-        // Иван добавляет участника.
-        var created = await ivan.PostAsJsonAsync("/api/participants", new { name = "Аня", paidAmount = 1000, noShare = false });
+        // Иван добавляет участника в своё мероприятие.
+        var ivanEvents = JsonDocument.Parse((await (await ivan.GetAsync("/api/events")).Content.ReadAsStringAsync())).RootElement;
+        var ivanEventId = ivanEvents[0].GetProperty("id").GetString()!;
+        var created = await ivan.PostAsJsonAsync($"/api/events/{ivanEventId}/participants", new { name = "Аня", paidAmount = 1000, noShare = false });
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         var aId = JsonDocument.Parse(await created.Content.ReadAsStringAsync()).RootElement.GetProperty("id").GetString()!;
 
-        // У Петра список пуст.
-        var petrovList = JsonDocument.Parse((await (await petrov.GetAsync("/api/participants")).Content.ReadAsStringAsync())).RootElement;
-        Assert.Equal(0, petrovList.GetProperty("count").GetInt32());
-
-        // Петр не может удалить участника Ивана (404, «не найден в вашем мероприятии»).
-        var del = await petrov.DeleteAsync($"/api/participants/{aId}");
+        // Чужое мероприятие для Петра — 404 (список, удаление участника).
+        var petrovList = await petrov.GetAsync($"/api/events/{ivanEventId}/participants");
+        Assert.Equal(HttpStatusCode.NotFound, petrovList.StatusCode);
+        var del = await petrov.DeleteAsync($"/api/events/{ivanEventId}/participants/{aId}");
         Assert.Equal(HttpStatusCode.NotFound, del.StatusCode);
 
+        // У Петра есть своё мероприятие, участников в нём нет.
+        var petrovEvents = JsonDocument.Parse((await (await petrov.GetAsync("/api/events")).Content.ReadAsStringAsync())).RootElement;
+        Assert.Equal(1, petrovEvents.GetArrayLength());
+        var petrovEventId = petrovEvents[0].GetProperty("id").GetString()!;
+        var petrovParts = JsonDocument.Parse((await (await petrov.GetAsync($"/api/events/{petrovEventId}/participants")).Content.ReadAsStringAsync())).RootElement;
+        Assert.Equal(0, petrovParts.GetProperty("count").GetInt32());
+
         // У Ивана участник на месте.
-        var ivanList = JsonDocument.Parse((await (await ivan.GetAsync("/api/participants")).Content.ReadAsStringAsync())).RootElement;
+        var ivanList = JsonDocument.Parse((await (await ivan.GetAsync($"/api/events/{ivanEventId}/participants")).Content.ReadAsStringAsync())).RootElement;
         Assert.Equal(1, ivanList.GetProperty("count").GetInt32());
     }
 
@@ -273,11 +280,16 @@ public sealed class OAuthTests : IDisposable
         var ivan = PayflowTestApp.AuthenticatedClient(_factory, ivanSession);
         var petrov = PayflowTestApp.AuthenticatedClient(_factory, petrovSession);
 
-        var put = await ivan.PutAsJsonAsync("/api/settings", new { roundingMode = "nearest1" });
+        var ivanEvents = JsonDocument.Parse((await (await ivan.GetAsync("/api/events")).Content.ReadAsStringAsync())).RootElement;
+        var ivanEventId = ivanEvents[0].GetProperty("id").GetString()!;
+        var petrovEvents = JsonDocument.Parse((await (await petrov.GetAsync("/api/events")).Content.ReadAsStringAsync())).RootElement;
+        var petrovEventId = petrovEvents[0].GetProperty("id").GetString()!;
+
+        var put = await ivan.PutAsJsonAsync($"/api/events/{ivanEventId}/settings", new { roundingMode = "nearest1" });
         Assert.Equal(HttpStatusCode.OK, put.StatusCode);
 
-        var ivanMode = (await ivan.GetFromJsonAsync<SettingsDto>("/api/settings", TestJson.Options))!.RoundingMode;
-        var petrovMode = (await petrov.GetFromJsonAsync<SettingsDto>("/api/settings", TestJson.Options))!.RoundingMode;
+        var ivanMode = (await ivan.GetFromJsonAsync<SettingsDto>($"/api/events/{ivanEventId}/settings", TestJson.Options))!.RoundingMode;
+        var petrovMode = (await petrov.GetFromJsonAsync<SettingsDto>($"/api/events/{petrovEventId}/settings", TestJson.Options))!.RoundingMode;
         Assert.Equal(Payflow.Core.RoundingMode.Nearest1Rouble, ivanMode);
         Assert.Equal(Payflow.Core.RoundingMode.UpTo1Rouble, petrovMode); // по умолчанию
     }

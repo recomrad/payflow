@@ -34,14 +34,14 @@ async function api(path, options = {}) {
     return body;
 }
 
-// Клиентская валидация — зеркало серверной (лимит 100, имя 1..100,
-// целые рубли 0..999 999 999). Сервер в любом случае перепроверяет.
+// Клиентская валидация — зеркало серверной. Сервер в любом случае перепроверяет.
 const MAX_AMOUNT = 999_999_999;
+const MAX_NAME = 100;
 
 function validateName(name) {
     const n = (name || "").trim();
-    if (n.length < 1 || n.length > 100) {
-        return "Введите имя (от 1 до 100 символов).";
+    if (n.length < 1 || n.length > MAX_NAME) {
+        return `Введите имя (от 1 до ${MAX_NAME} символов).`;
     }
     return null;
 }
@@ -57,24 +57,13 @@ function validateAmount(raw) {
     return null;
 }
 
-// ---------- Режим хранения данных ----------
-//
-// "local"  — пользователь НЕ авторизован: данные (участники, настройки)
-//            хранятся в localStorage браузера в виде JSON. Сервер при этом
-//            используется только как расчётный движок: POST /api/split
-//            принимает явный список участников и ничего не сохраняет.
-//            При авторизации (OAuth 2.0, Яндекс ID) снапшот
-//            переносится в базу: POST /api/sync.
-//
-// "server" — пользователь авторизован: данные живут в базе на сервере,
-//            CRUD идёт через /api/participants, /api/settings.
-//
-// Режим определяется при старте по ответу GET /api/session.
-
-let dataMode = "local";
-let sessionInfo = { authenticated: false, mode: "local", userId: null, userName: null };
-
-const LS_KEY = "payflow.local.v1";
+function validateEventName(name) {
+    const n = (name || "").trim();
+    if (n.length > MAX_NAME) {
+        return `Название слишком длинное: максимум ${MAX_NAME} символов.`;
+    }
+    return null; // пустое название допустимо: сервер поставит «Мероприятие»
+}
 
 function newLocalId() {
     if (window.crypto && typeof crypto.randomUUID === "function") {
@@ -83,72 +72,293 @@ function newLocalId() {
     return "id-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
 }
 
-function defaultLocalData() {
-    return { version: 1, participants: [], settings: { roundingMode: "up1" } };
+// ---------- Режим хранения данных и мероприятия ----------
+//
+// "local"  — пользователь НЕ авторизован: все мероприятия (участники и
+//            настройки каждого) хранятся в localStorage браузера. Сервер
+//            используется как расчётный движок: POST /api/split принимает
+//            явный список участников и ничего не сохраняет.
+//
+// "server" — пользователь авторизован: мероприятия живут в базе на сервере,
+//            CRUD идёт через /api/events/.... При авторизации локальный
+//            снапшот переносится: POST /api/sync (сервер ЗАМЕНЯЕТ все
+//            мероприятия пользователя снапшотом).
+//
+// У пользователя может быть несколько мероприятий; активное выбирается
+// в панели «Мероприятие». Все данные активного мероприятия (участники,
+// настройки, расчёт) относятся только к нему.
+
+let dataMode = "local";
+let sessionInfo = { authenticated: false, mode: "local", userId: null, userName: null, authConfigured: false };
+
+const LS_KEY = "payflow.local.v2";
+const LS_KEY_LEGACY = "payflow.local.v1";
+
+// Состояние (оба режима):
+let events = [];            // мероприятия (локальные или серверные, без участников)
+let currentEventId = null;  // id активного мероприятия
+let participants = [];      // участники активного мероприятия
+let maxParticipants = 100;
+
+function defaultLocalEvent(name) {
+    const now = new Date().toISOString();
+    return {
+        id: newLocalId(),
+        name: name || "Совместные расходы",
+        createdAt: now,
+        updatedAt: now,
+        participants: [],
+        settings: { roundingMode: "up1" },
+    };
 }
 
-// Чтение снапшота из localStorage с защитой от повреждённого JSON
-// и неизвестной формы: битые записи отбрасываются, а не ломают приложение.
-function readLocal() {
+// Чтение локального состояния из localStorage.
+// Поддерживается миграция из схемы v1 (одна коллекция участников) в v2
+// (список мероприятий): v1-данные превращаются в одно мероприятие.
+function readLocalState() {
+    const fresh = defaultLocalState();
+
     try {
         const raw = localStorage.getItem(LS_KEY);
-        if (!raw) return defaultLocalData();
-        const data = JSON.parse(raw);
-        const out = defaultLocalData();
-        if (Array.isArray(data.participants)) {
-            out.participants = data.participants
-                .filter(p => p && typeof p === "object")
-                .map(p => ({
-                    id: (typeof p.id === "string" && p.id) || newLocalId(),
-                    name: String(p.name ?? ""),
-                    paidAmount: Number.isFinite(p.paidAmount) ? Number(p.paidAmount) : 0,
-                    noShare: Boolean(p.noShare),
-                }));
+        if (raw) {
+            const data = JSON.parse(raw);
+            if (data && Array.isArray(data.events)) {
+                const out = [];
+                for (const ev of data.events) {
+                    if (!ev || typeof ev !== "object") continue;
+                    const parts = Array.isArray(ev.participants)
+                        ? ev.participants
+                            .filter(p => p && typeof p === "object")
+                            .map(p => ({
+                                id: (typeof p.id === "string" && p.id) || newLocalId(),
+                                name: String(p.name ?? ""),
+                                paidAmount: Number.isFinite(p.paidAmount) ? Number(p.paidAmount) : 0,
+                                noShare: Boolean(p.noShare),
+                            }))
+                        : [];
+                    out.push({
+                        id: (typeof ev.id === "string" && ev.id) || newLocalId(),
+                        name: String(ev.name ?? "Мероприятие"),
+                        createdAt: typeof ev.createdAt === "string" ? ev.createdAt : new Date().toISOString(),
+                        updatedAt: typeof ev.updatedAt === "string" ? ev.updatedAt : new Date().toISOString(),
+                        participants: parts,
+                        settings: {
+                            roundingMode: (ev.settings && typeof ev.settings.roundingMode === "string")
+                                ? ev.settings.roundingMode : "up1",
+                        },
+                    });
+                }
+                if (out.length > 0) {
+                    const current = (typeof data.currentEventId === "string" && out.find(e => e.id === data.currentEventId))
+                        ? data.currentEventId : out[0].id;
+                    return { events: out, currentEventId: current };
+                }
+            }
         }
-        if (data.settings && typeof data.settings.roundingMode === "string") {
-            out.settings.roundingMode = data.settings.roundingMode;
+
+        // Миграция из схемы v1 (до введения нескольких мероприятий).
+        const legacy = localStorage.getItem(LS_KEY_LEGACY);
+        if (legacy) {
+            const data = JSON.parse(legacy);
+            const ev = defaultLocalEvent("Совместные расходы");
+            if (Array.isArray(data.participants)) {
+                ev.participants = data.participants
+                    .filter(p => p && typeof p === "object")
+                    .map(p => ({
+                        id: (typeof p.id === "string" && p.id) || newLocalId(),
+                        name: String(p.name ?? ""),
+                        paidAmount: Number.isFinite(p.paidAmount) ? Number(p.paidAmount) : 0,
+                        noShare: Boolean(p.noShare),
+                    }));
+            }
+            if (data.settings && typeof data.settings.roundingMode === "string") {
+                ev.settings.roundingMode = data.settings.roundingMode;
+            }
+            return { events: [ev], currentEventId: ev.id };
         }
-        return out;
     } catch {
-        return defaultLocalData();
+        // повреждённый JSON — начинаем с чистого состояния
+    }
+
+    return fresh;
+}
+
+function defaultLocalState() {
+    const ev = defaultLocalEvent("Совместные расходы");
+    return { events: [ev], currentEventId: ev.id };
+}
+
+function hasLocalState() {
+    return localStorage.getItem(LS_KEY) !== null || localStorage.getItem(LS_KEY_LEGACY) !== null;
+}
+
+// Запись локального состояния. Клиентские id участников намеренно НЕ
+// участвуют в снапшоте синхронизации: идентификатор на сервере
+// присваивается при переносе.
+function writeLocalState() {
+    const state = {
+        version: 2,
+        events: events.map(ev => ({
+            id: ev.id,
+            name: ev.name,
+            createdAt: ev.createdAt,
+            updatedAt: ev.updatedAt,
+            participants: ev.participants.map(p => ({
+                name: p.name,
+                paidAmount: p.paidAmount,
+                noShare: p.noShare,
+            })),
+            settings: { roundingMode: ev.settings.roundingMode },
+        })),
+        currentEventId,
+    };
+    localStorage.setItem(LS_KEY, JSON.stringify(state));
+    // старая схема больше не нужна
+    localStorage.removeItem(LS_KEY_LEGACY);
+}
+
+function touchEvent(ev) {
+    ev.updatedAt = new Date().toISOString();
+}
+
+function getEvent(id) {
+    return events.find(e => e.id === id) || null;
+}
+
+function getCurrentEvent() {
+    return getEvent(currentEventId) || events[0] || null;
+}
+
+// ---------- Мероприятия: создание/переименование/удаление ----------
+
+function renderEventSelect() {
+    const sel = $("#event-select");
+    sel.innerHTML = "";
+    for (const ev of events) {
+        const opt = document.createElement("option");
+        opt.value = ev.id;
+        opt.textContent = ev.name;
+        sel.appendChild(opt);
+    }
+    if (currentEventId && getEvent(currentEventId)) {
+        sel.value = currentEventId;
     }
 }
 
-// Запись снапшота в localStorage. Клиентские id намеренно НЕ сохраняются —
-// в снапшоте участвуют только бизнес-поля (имя, сумма, флаг); идентификатор
-// на сервере присваивается при синхронизации.
-function writeLocal() {
-    const payload = {
-        version: 1,
-        participants: participants.map(p => ({
-            name: p.name,
-            paidAmount: p.paidAmount,
-            noShare: p.noShare,
-        })),
-        settings: { roundingMode: $("#mode").value },
-    };
-    localStorage.setItem(LS_KEY, JSON.stringify(payload));
+async function listEventsServer() {
+    events = await api("/api/events");
+    if (!Array.isArray(events)) events = [];
+    if (events.length === 0) {
+        // у нового пользователя мероприятие создаётся при входе; если его
+        // нет (например, данные пришли до создания) — создаём явно
+        const created = await api("/api/events", {
+            method: "POST",
+            body: JSON.stringify({ name: "Совместные расходы" }),
+        });
+        events = [created];
+    }
+    if (!getEvent(currentEventId)) {
+        currentEventId = events[0].id;
+    }
 }
 
-// Перенос снапшота localStorage → база при авторизации.
-// Сервер ЗАМЕНЯЕТ сохранённых участников снапшотом и применяет настройки.
-async function syncLocalData() {
-    const data = readLocal();
-    const payload = {
-        participants: data.participants.map(p => ({
-            name: p.name,
-            paidAmount: p.paidAmount,
-            noShare: p.noShare,
-        })),
-        settings: data.settings,
-    };
-    await api("/api/sync", { method: "POST", body: JSON.stringify(payload) });
+async function createEvent(name) {
+    const trimmed = (name || "").trim();
+    if (dataMode === "local") {
+        const ev = defaultLocalEvent(trimmed || "Мероприятие");
+        if (!trimmed) ev.name = "Мероприятие";
+        ev.createdAt = ev.updatedAt = new Date().toISOString();
+        events.push(ev);
+        currentEventId = ev.id;
+        writeLocalState();
+        return;
+    }
+    const created = await api("/api/events", {
+        method: "POST",
+        body: JSON.stringify({ name: trimmed || null }),
+    });
+    events.push(created);
+    currentEventId = created.id;
 }
 
-// ---------- Состояние ----------
+async function renameEvent(id, name) {
+    const trimmed = (name || "").trim();
+    if (dataMode === "local") {
+        const ev = getEvent(id);
+        if (!ev) return;
+        ev.name = trimmed || "Мероприятие";
+        touchEvent(ev);
+        writeLocalState();
+        return;
+    }
+    const updated = await api(`/api/events/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ name: trimmed || null }),
+    });
+    const idx = events.findIndex(e => e.id === id);
+    if (idx !== -1) events[idx] = updated;
+}
 
-let participants = [];
-let maxParticipants = 100;
+async function deleteEvent(id) {
+    const ev = getEvent(id);
+    if (!ev) return;
+    if (!window.confirm(`Удалить мероприятие «${ev.name}» вместе с его участниками?` +
+        (events.length === 1 ? " Будет создано новое пустое мероприятие." : ""))) {
+        return;
+    }
+    if (dataMode === "local") {
+        events = events.filter(e => e.id !== id);
+        if (events.length === 0) {
+            events.push(defaultLocalEvent("Мероприятие"));
+        }
+        if (currentEventId === id) {
+            currentEventId = events[0].id;
+        }
+        writeLocalState();
+        return;
+    }
+    await api(`/api/events/${id}`, { method: "DELETE" });
+    events = events.filter(e => e.id !== id);
+    if (events.length === 0) {
+        const created = await api("/api/events", {
+            method: "POST",
+            body: JSON.stringify({ name: "Мероприятие" }),
+        });
+        events.push(created);
+    }
+    if (currentEventId === id) {
+        currentEventId = events[0].id;
+    }
+}
+
+// Панель «название»: общий для создания и переименования.
+let eventNameAction = null; // "create" | "rename" | null
+let eventNameTargetId = null;
+
+function showEventNameForm(action, targetId, preset) {
+    eventNameAction = action;
+    eventNameTargetId = targetId || null;
+    $("#event-name-input").value = preset || "";
+    $("#event-name-form").hidden = false;
+    show($("#event-error"), "");
+    $("#event-name-input").focus();
+}
+
+function hideEventNameForm() {
+    eventNameAction = null;
+    eventNameTargetId = null;
+    $("#event-name-form").hidden = true;
+    show($("#event-error"), "");
+}
+
+async function switchEvent(id) {
+    if (id === currentEventId) return;
+    currentEventId = id;
+    if (dataMode === "local") writeLocalState();
+    await loadCurrentEventData();
+}
+
+// ---------- Участники активного мероприятия ----------
 
 function setCounter() {
     $("#counter").textContent = `${participants.length} / ${maxParticipants}`;
@@ -157,7 +367,7 @@ function setCounter() {
     $("#add-name").disabled = atLimit;
     $("#add-amount").disabled = atLimit;
     $("#add-noshare").disabled = atLimit;
-    show($("#limit-hint"), atLimit ? "Достигнут лимит: 100 участников." : "");
+    show($("#limit-hint"), atLimit ? `Достигнут лимит: ${maxParticipants} участников.` : "");
 }
 
 function renderList() {
@@ -212,7 +422,7 @@ function renderEditForm(li, p) {
 
     const nameInput = document.createElement("input");
     nameInput.type = "text";
-    nameInput.maxLength = 100;
+    nameInput.maxLength = MAX_NAME;
     nameInput.value = p.name;
     nameInput.className = "edit-input";
     nameInput.style.flex = "1 1 120px";
@@ -250,25 +460,29 @@ function renderEditForm(li, p) {
         show(err, nameErr || amountErr);
         if (nameErr || amountErr) return;
 
+        const payload = {
+            name: nameInput.value.trim(),
+            paidAmount: Number(amountInput.value),
+            noShare: noshare.checked,
+        };
+
         try {
             if (dataMode === "local") {
-                const target = participants.find(x => x.id === p.id);
+                const ev = getCurrentEvent();
+                const target = ev && ev.participants.find(x => x.id === p.id);
                 if (!target) return;
-                target.name = nameInput.value.trim();
-                target.paidAmount = Number(amountInput.value);
-                target.noShare = noshare.checked;
-                writeLocal();
+                target.name = payload.name;
+                target.paidAmount = payload.paidAmount;
+                target.noShare = payload.noShare;
+                touchEvent(ev);
+                writeLocalState();
                 renderList();
                 return;
             }
 
-            await api(`/api/participants/${p.id}`, {
+            await api(`/api/events/${currentEventId}/participants/${p.id}`, {
                 method: "PATCH",
-                body: JSON.stringify({
-                    name: nameInput.value.trim(),
-                    paidAmount: Number(amountInput.value),
-                    noShare: noshare.checked,
-                }),
+                body: JSON.stringify(payload),
             });
             await loadParticipants();
         } catch (e) {
@@ -283,75 +497,145 @@ function renderEditForm(li, p) {
 }
 
 async function loadParticipants() {
+    const ev = getCurrentEvent();
+    if (!ev) {
+        participants = [];
+        renderList();
+        return;
+    }
+
     if (dataMode === "local") {
-        const data = readLocal();
-        participants = data.participants;
-        if (data.settings.roundingMode && $("#mode").value !== data.settings.roundingMode) {
-            $("#mode").value = data.settings.roundingMode;
+        participants = ev.participants;
+        if (ev.settings.roundingMode) {
+            $("#mode").value = ev.settings.roundingMode;
         }
         renderList();
         return;
     }
 
-    const data = await api("/api/participants");
-    participants = data.participants;
-    maxParticipants = data.maxParticipants;
+    const data = await api(`/api/events/${currentEventId}/participants`);
+    participants = data.participants || [];
+    maxParticipants = data.maxParticipants || 100;
     renderList();
 }
 
-function addParticipant(name, amount, noShare) {
+async function addParticipant(name, amount, noShare) {
     if (dataMode === "local") {
-        participants.push({ id: newLocalId(), name, paidAmount: amount, noShare });
-        writeLocal();
+        const ev = getCurrentEvent();
+        if (!ev) return;
+        ev.participants.push({ id: newLocalId(), name, paidAmount: amount, noShare });
+        touchEvent(ev);
+        writeLocalState();
         renderList();
         return;
     }
-    return (async () => {
-        await api("/api/participants", {
-            method: "POST",
-            body: JSON.stringify({
-                name: name.trim(),
-                paidAmount: Number(amount),
-                noShare,
-            }),
-        });
-        await loadParticipants();
-    })();
+    await api(`/api/events/${currentEventId}/participants`, {
+        method: "POST",
+        body: JSON.stringify({ name: name.trim(), paidAmount: Number(amount), noShare }),
+    });
+    await loadParticipants();
 }
 
 async function removeParticipant(id) {
     if (!window.confirm("Удалить участника?")) return;
     if (dataMode === "local") {
-        participants = participants.filter(p => p.id !== id);
-        writeLocal();
+        const ev = getCurrentEvent();
+        if (!ev) return;
+        ev.participants = ev.participants.filter(p => p.id !== id);
+        touchEvent(ev);
+        writeLocalState();
         renderList();
         return;
     }
-    await api(`/api/participants/${id}`, { method: "DELETE" });
+    await api(`/api/events/${currentEventId}/participants/${id}`, { method: "DELETE" });
     await loadParticipants();
 }
 
-// ---------- Настройки ----------
+// ---------- Настройки активного мероприятия ----------
 
-async function loadSettings() {
-    if (dataMode === "local") {
-        return; // режим округления уже подставлен в loadParticipants()
-    }
-    const s = await api("/api/settings");
-    if (s.roundingMode) {
-        $("#mode").value = s.roundingMode;
+function applyRoundingMode(mode) {
+    if (mode && $("#mode").value !== mode) {
+        $("#mode").value = mode;
     }
 }
 
-function saveSettings() {
+async function loadSettings() {
+    const ev = getCurrentEvent();
     if (dataMode === "local") {
-        writeLocal(); // актуальный режим округления попадает в снапшот
+        applyRoundingMode(ev ? ev.settings.roundingMode : "up1");
         return;
     }
-    return api("/api/settings", {
+    const s = await api(`/api/events/${currentEventId}/settings`);
+    if (s.roundingMode) {
+        applyRoundingMode(s.roundingMode);
+        if (ev && ev.settings) ev.settings.roundingMode = s.roundingMode;
+    }
+}
+
+async function saveSettings() {
+    const mode = $("#mode").value;
+    if (dataMode === "local") {
+        const ev = getCurrentEvent();
+        if (ev) {
+            ev.settings.roundingMode = mode;
+            writeLocalState();
+        }
+        return;
+    }
+    await api(`/api/events/${currentEventId}/settings`, {
         method: "PUT",
-        body: JSON.stringify({ roundingMode: $("#mode").value }),
+        body: JSON.stringify({ roundingMode: mode }),
     });
+}
+
+// ---------- Синхронизация при авторизации ----------
+
+// Перенос локальных мероприятий в базу. Сервер ЗАМЕНЯЕТ все мероприятия
+// пользователя снапшотом и возвращает созданные (с серверными Id).
+async function syncLocalData() {
+    const state = readLocalState();
+    if (!state || state.events.length === 0) {
+        return { events: [], currentEventId: null };
+    }
+
+    const currentIndex = state.events.findIndex(e => e.id === state.currentEventId);
+    const payload = {
+        events: state.events.map(ev => ({
+            name: ev.name,
+            participants: ev.participants.map(p => ({
+                name: p.name,
+                paidAmount: p.paidAmount,
+                noShare: p.noShare,
+            })),
+            settings: { roundingMode: ev.settings.roundingMode },
+        })),
+    };
+
+    const resp = await api("/api/sync", { method: "POST", body: JSON.stringify(payload) });
+    const serverEvents = (resp && resp.events) || [];
+
+    // Порядок сохранён: активное мероприятие клиента стало тем же по
+    // индексу на сервере.
+    let serverCurrentId = serverEvents[0] && serverEvents[0].id;
+    if (currentIndex >= 0 && serverEvents[currentIndex]) {
+        serverCurrentId = serverEvents[currentIndex].id;
+    }
+
+    // Актуализируем локальное состояние до загрузки со сервера — так
+    // участники/настройки активного мероприятия уже известны.
+    events = serverEvents.map(e => ({ id: e.id, name: e.name }));
+    currentEventId = serverCurrentId;
+
+    // Участники активного мероприятия — из ответа синхронизации.
+    const current = serverEvents.find(e => e.id === serverCurrentId);
+    if (current) {
+        participants = current.participants || [];
+        if (current.settings && current.settings.roundingMode) {
+            applyRoundingMode(current.settings.roundingMode);
+        }
+    }
+
+    return { events: serverEvents, currentEventId: serverCurrentId };
 }
 
 // ---------- Расчёт ----------
@@ -431,13 +715,16 @@ async function doSplit() {
         await saveSettings();
         const body = { roundingMode: $("#mode").value };
         if (dataMode === "local") {
-            // Локальный режим: список передаётся в запросе, сервер только
-            // считает и ответ возвращает тем же списком — без записи в базу.
-            body.participants = participants.map(p => ({
+            // Локальный режим: список активного мероприятия передаётся в
+            // запросе, сервер только считает — без записи в базу.
+            const ev = getCurrentEvent();
+            body.participants = (ev ? ev.participants : []).map(p => ({
                 name: p.name,
                 paidAmount: p.paidAmount,
                 noShare: p.noShare,
             }));
+        } else {
+            body.eventId = currentEventId;
         }
         const data = await api("/api/split", {
             method: "POST",
@@ -451,7 +738,7 @@ async function doSplit() {
     }
 }
 
-// ---------- События ----------
+// ---------- События: участники ----------
 
 $("#add-form").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -464,7 +751,7 @@ $("#add-form").addEventListener("submit", async (e) => {
     if (nameErr || amountErr) return;
 
     if (participants.length >= maxParticipants) {
-        show($("#form-error"), "Достигнут лимит: 100 участников.");
+        show($("#form-error"), `Достигнут лимит: ${maxParticipants} участников.`);
         return;
     }
 
@@ -481,15 +768,81 @@ $("#add-form").addEventListener("submit", async (e) => {
 $("#split-btn").addEventListener("click", doSplit);
 
 $("#mode").addEventListener("change", () => {
-    if (dataMode === "local") writeLocal();
+    if (dataMode === "local") {
+        const ev = getCurrentEvent();
+        if (ev) {
+            ev.settings.roundingMode = $("#mode").value;
+            writeLocalState();
+        }
+    }
 });
 
+// ---------- События: панель мероприятий ----------
+
+$("#event-select").addEventListener("change", async (e) => {
+    const id = e.target.value;
+    try {
+        await switchEvent(id);
+    } catch (err) {
+        show($("#form-error"), err.message);
+    }
+});
+
+$("#event-new-btn").addEventListener("click", () => showEventNameForm("create", null, ""));
+
+$("#event-rename-btn").addEventListener("click", () => {
+    const ev = getCurrentEvent();
+    if (!ev) return;
+    showEventNameForm("rename", ev.id, ev.name);
+});
+
+$("#event-delete-btn").addEventListener("click", async () => {
+    const ev = getCurrentEvent();
+    if (!ev) return;
+    try {
+        await deleteEvent(ev.id);
+        await afterEventListChanged();
+    } catch (err) {
+        show($("#event-error"), err.message);
+    }
+});
+
+$("#event-name-cancel").addEventListener("click", hideEventNameForm);
+
+$("#event-name-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const name = $("#event-name-input").value;
+    const err = validateEventName(name);
+    show($("#event-error"), err);
+    if (err) return;
+
+    try {
+        if (eventNameAction === "create") {
+            await createEvent(name);
+        } else if (eventNameAction === "rename") {
+            await renameEvent(eventNameTargetId, name);
+        }
+        hideEventNameForm();
+        await afterEventListChanged();
+    } catch (e2) {
+        show($("#event-error"), e2.message);
+    }
+});
+
+// Перерисовка после создания/переименования/удаления мероприятия.
+async function afterEventListChanged() {
+    renderEventSelect();
+    await loadCurrentEventData();
+}
+
+// Загрузка данных активного мероприятия (участники + настройки).
+async function loadCurrentEventData() {
+    await loadParticipants();
+    await loadSettings();
+    renderEventSelect();
+}
+
 // ---------- Авторизация (Яндекс ID, OAuth 2.0) ----------
-//
-// Весь поток — на сервере: /api/auth/login → редирект к провайдеру →
-// /api/auth/callback. В браузере только HttpOnly-cookie (state, сессия);
-// JS их не читает. Кнопка «Войти» показывается, только если сервер
-// имеет настроенный OAuth (authConfigured=true); «Выйти» — при сессии.
 
 function updateAuthUi() {
     const loginBtn = $("#login-btn");
@@ -512,8 +865,8 @@ $("#logout-btn").addEventListener("click", async () => {
     try {
         await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" });
     } finally {
-        // После выхода — локальный режим; снапшот в localStorage (если не
-        // переносился) снова доступен, а уже перенесённые данные остаются в базе.
+        // После выхода — локальный режим: локальный снапшот (если не
+        // переносился) снова доступен; перенесённые данные остаются в базе.
         window.location.href = "/";
     }
 });
@@ -535,7 +888,7 @@ function showAuthErrorFromUrl() {
 function updateStorageHint() {
     show($("#storage-hint"), dataMode === "local"
         ? "Данные хранятся в этом браузере (localStorage). После входа в аккаунт они будут перенесены на сервер."
-        : "Данные хранятся на сервере.");
+        : "Данные хранятся на сервере в вашем профиле.");
 }
 
 (async function init() {
@@ -544,30 +897,58 @@ function updateStorageHint() {
         sessionInfo = await api("/api/session");
         dataMode = sessionInfo.authenticated ? "server" : "local";
     } catch (e) {
-        // Сервер недоступен: расчёты невозможны (движок на сервере).
         show($("#form-error"), "Не удалось подключиться к серверу: " + e.message);
         return;
     }
 
     updateAuthUi();
 
-    if (dataMode === "server" && localStorage.getItem(LS_KEY)) {
-        // Авторизация: переносим локальный снапшот в базу и очищаем его.
+    if (dataMode === "server") {
+        // Авторизация: переносим локальные мероприятия в базу.
+        if (hasLocalState()) {
+            var synced = false;
+            try {
+                await syncLocalData();
+                synced = true;
+            } catch (e) {
+                show($("#form-error"), "Не удалось синхронизировать данные: " + e.message);
+            }
+            // Локальный снапшот удаляем только при успешном переносе —
+            // иначе при сбое сети/сервера данные пользователя пропадут.
+            if (synced) {
+                localStorage.removeItem(LS_KEY);
+                localStorage.removeItem(LS_KEY_LEGACY);
+            }
+        }
+
+        // Актуальный список мероприятий с сервера (источник истины).
         try {
-            await syncLocalData();
+            await listEventsServer();
         } catch (e) {
-            show($("#form-error"), "Не удалось синхронизировать данные: " + e.message);
+            show($("#form-error"), "Не удалось загрузить мероприятия: " + e.message);
             return;
         }
-        localStorage.removeItem(LS_KEY);
+
+        // Если syncLocalData уже заполнил participants активного мероприятия,
+        // не перечитываем его дважды; в любом случае сверяемся с сервером.
+        try {
+            await loadCurrentEventData();
+        } catch (e) {
+            show($("#form-error"), "Не удалось загрузить данные: " + e.message);
+            return;
+        }
+    } else {
+        // Локальный режим: состояние из localStorage (с миграцией из v1).
+        const state = readLocalState();
+        events = state.events;
+        currentEventId = state.currentEventId;
+        writeLocalState(); // нормализуем схему (v1 -> v2)
+        const ev = getCurrentEvent();
+        participants = ev ? ev.participants : [];
+        applyRoundingMode(ev ? ev.settings.roundingMode : "up1");
+        renderEventSelect();
+        renderList();
     }
 
     updateStorageHint();
-
-    try {
-        await loadParticipants();
-        await loadSettings();
-    } catch (e) {
-        show($("#form-error"), "Не удалось загрузить данные: " + e.message);
-    }
 })();

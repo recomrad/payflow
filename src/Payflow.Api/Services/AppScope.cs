@@ -1,17 +1,17 @@
 using Microsoft.AspNetCore.Http;
-using Microsoft.EntityFrameworkCore;
 using Payflow.Api.Data;
 
 namespace Payflow.Api.Services;
 
 /// <summary>
-/// Доступ к данным: текущий пользователь и его мероприятие.
+/// Доступ к данным: текущий пользователь (из cookie-сессии).
+/// Конкретное мероприятие определяется явным id в запросе; права на него
+/// проверяет <see cref="EventService"/> (GetOwned).
 /// Сервер хранит данные только авторизованных пользователей.
 /// </summary>
 public interface IAppScope
 {
     User User { get; }
-    ExpenseEvent Event { get; }
 }
 
 /// <summary>
@@ -26,17 +26,17 @@ public sealed class SessionRequiredException : Exception
 }
 
 /// <summary>
-/// Пользователь берётся из cookie сессии (payflow.session), мероприятие —
-/// его, созданное при первой авторизации. Локального «демо-пользователя»
-/// в проде нет: без входа данные-эндпоинты не работают (кроме /api/split
-/// с явным списком — чистый расчёт без базы).
+/// Пользователь берётся из cookie сессии (payflow.session). Локального
+/// «демо-пользователя» в проде нет: без входа данные-эндпоинты не работают
+/// (кроме /api/split с явным списком — чистый расчёт без базы).
+/// Мероприятие здесь не резолвится: их у пользователя может быть несколько,
+/// активное выбирает клиент (GET /api/events + маршруты /api/events/{id}/…).
 /// </summary>
 public sealed class SessionAppScope : IAppScope
 {
     private readonly PayflowDbContext _db;
 
     public User User { get; }
-    public ExpenseEvent Event { get; }
 
     public SessionAppScope(IHttpContextAccessor accessor, PayflowDbContext db)
     {
@@ -48,21 +48,6 @@ public sealed class SessionAppScope : IAppScope
             throw new SessionRequiredException();
         }
 
-        var ev = _db.ExpenseEvents.FirstOrDefault(e => e.OwnerUserId == user.Id);
-        if (ev is null)
-        {
-            // Страховка: мероприятие создаётся при регистрации, но даже если
-            // его нет — создаём, а не падаем с 500.
-            ev = new ExpenseEvent
-            {
-                Name = "Совместные расходы",
-                OwnerUserId = user.Id,
-            };
-            _db.ExpenseEvents.Add(ev);
-            _db.SaveChanges();
-        }
-
         User = user;
-        Event = ev;
     }
 }

@@ -63,10 +63,15 @@ public class PayflowDbContext : DbContext
 
         b.Entity<AppSetting>(e =>
         {
-            // Пер-пользовательские настройки: составной ключ (UserId, Key).
-            e.HasKey(x => new { x.UserId, x.Key });
+            // Пер-мероприятие настройки: составной ключ (EventId, Key);
+            // удаляются вместе с мероприятием.
+            e.HasKey(x => new { x.EventId, x.Key });
             e.Property(x => x.Key).HasMaxLength(100);
             e.Property(x => x.Value).HasMaxLength(200);
+            e.HasOne<ExpenseEvent>()
+                .WithMany()
+                .HasForeignKey(x => x.EventId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
     }
 }

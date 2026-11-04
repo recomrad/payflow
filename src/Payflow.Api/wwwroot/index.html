@@ -19,6 +19,27 @@
 
   <p class="banner" id="auth-banner" role="alert" hidden></p>
 
+  <div class="event-bar card" id="event-bar">
+    <div class="event-bar-row">
+      <label class="inline-label">
+        Мероприятие
+        <select id="event-select" aria-label="Выбор мероприятия"></select>
+      </label>
+      <span class="event-actions">
+        <button type="button" class="btn small" id="event-new-btn">Новое</button>
+        <button type="button" class="btn small" id="event-rename-btn">Переименовать</button>
+        <button type="button" class="btn small danger" id="event-delete-btn">Удалить</button>
+      </span>
+    </div>
+    <form id="event-name-form" class="event-name-form" hidden novalidate>
+      <input type="text" id="event-name-input" maxlength="100" autocomplete="off"
+             placeholder="Название мероприятия, например «Отпуск в горах»">
+      <button type="submit" class="btn small primary">Сохранить</button>
+      <button type="button" class="btn small" id="event-name-cancel">Отмена</button>
+      <p class="error" id="event-error" role="alert" hidden></p>
+    </form>
+  </div>
+
   <main class="layout">
     <section class="card" aria-labelledby="participants-heading">
       <div class="card-head">
@@ -88,7 +109,8 @@
 
   <footer class="app-footer">
     <p id="storage-hint" class="hint" hidden></p>
-    <p>Одинаковые имена — разные участники; они не объединяются при расчёте.</p>
+    <p>Одинаковые имена — разные участники; они не объединяются при расчёте.
+       Удаление мероприятия удаляет и его участников — действие необратимо.</p>
   </footer>
 
   <script src="app.js"></script>

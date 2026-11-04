@@ -24,12 +24,13 @@ builder.Services.Configure<YandexOAuthOptions>(builder.Configuration.GetSection(
 builder.Services.AddSingleton<IIdentityProvider, YandexIdentityProvider>();
 builder.Services.AddScoped<OAuthSessionService>();
 
+builder.Services.AddScoped<EventService>();
 builder.Services.AddScoped<ParticipantService>();
 builder.Services.AddScoped<SplitService>();
 builder.Services.AddScoped<SettingsService>();
 builder.Services.AddScoped<SyncService>();
 
-// Данные — только для вошедшего: пользователь и мероприятие из cookie-сессии.
+// Данные — только для вошедшего: пользователь из cookie-сессии.
 builder.Services.AddScoped<IAppScope, SessionAppScope>();
 
 builder.Services.ConfigureHttpJsonOptions(o =>

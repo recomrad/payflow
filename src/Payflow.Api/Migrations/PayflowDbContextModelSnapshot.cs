@@ -19,7 +19,7 @@ namespace Payflow.Api.Migrations
 
             modelBuilder.Entity("Payflow.Api.Data.AppSetting", b =>
                 {
-                    b.Property<Guid>("UserId")
+                    b.Property<Guid>("EventId")
                         .HasColumnType("TEXT");
 
                     b.Property<string>("Key")
@@ -31,7 +31,7 @@ namespace Payflow.Api.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("TEXT");
 
-                    b.HasKey("UserId", "Key");
+                    b.HasKey("EventId", "Key");
 
                     b.ToTable("Settings");
                 });
@@ -82,6 +82,9 @@ namespace Payflow.Api.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<Guid>("OwnerUserId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
                         .HasColumnType("TEXT");
 
                     b.HasKey("Id");
@@ -138,6 +141,15 @@ namespace Payflow.Api.Migrations
                     b.HasKey("Id");
 
                     b.ToTable("Users");
+                });
+
+            modelBuilder.Entity("Payflow.Api.Data.AppSetting", b =>
+                {
+                    b.HasOne("Payflow.Api.Data.ExpenseEvent", null)
+                        .WithMany()
+                        .HasForeignKey("EventId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Payflow.Api.Data.EventParticipant", b =>

@@ -10,6 +10,26 @@ public sealed record ParticipantDto(
     bool NoShare,
     int Position);
 
+/// <summary>Мероприятие (расчёт) в ответах API.</summary>
+public sealed record EventDto(
+    Guid Id,
+    string Name,
+    DateTime CreatedAtUtc,
+    DateTime UpdatedAtUtc,
+    int ParticipantCount);
+
+/// <summary>Создание мероприятия. Пустое название — стандартное «Мероприятие».</summary>
+public sealed record CreateEventPayload
+{
+    public string? Name { get; init; }
+}
+
+/// <summary>Переименование мероприятия (1..100 символов, проверяется на сервере).</summary>
+public sealed record RenameEventPayload
+{
+    public string? Name { get; init; }
+}
+
 /// <summary>Создание участника. Все поля проверяются на сервере.</summary>
 public sealed record CreateParticipantPayload
 {
@@ -34,9 +54,14 @@ public sealed record UpdateParticipantPayload
 /// </summary>
 public sealed record SplitRequest
 {
+    public List<SnapshotParticipant>? Participants { get; init; }
+    /// <summary>
+    /// Id мероприятия (авторизованный режим: участники берутся из базы).
+    /// В локальном режиме вместо него — явный список <see cref="Participants"/>.
+    /// </summary>
+    public Guid? EventId { get; init; }
     public string? RoundingMode { get; init; }
     public int? ExactBudgetMs { get; init; }
-    public List<SnapshotParticipant>? Participants { get; init; }
 }
 
 /// <summary>Участник в явном списке для расчёта и в снапшоте синхронизации.</summary>
@@ -47,22 +72,38 @@ public sealed record SnapshotParticipant
     public bool NoShare { get; init; }
 }
 
-/// <summary>
-/// Снапшот локальных данных клиента (JSON из localStorage браузера).
-/// При авторизации фронтенд отправляет его на <c>POST /api/sync</c> —
-/// сервер заменяет сохранённые данные пользователя этим снапшотом.
-/// </summary>
-public sealed record SyncRequest
+/// <summary>Одно мероприятие в снапшоте синхронизации (локальный режим).</summary>
+public sealed record SyncEventPayload
 {
+    public string? Name { get; init; }
     public List<SnapshotParticipant>? Participants { get; init; }
     public UpdateSettingsPayload? Settings { get; init; }
 }
 
-/// <summary>Ответ синхронизации: созданные участники (с Id) и настройки.</summary>
-public sealed record SyncResponse
+/// <summary>
+/// Снапшот локальных данных клиента (JSON из localStorage браузера).
+/// При авторизации фронтенд отправляет его на <c>POST /api/sync</c> —
+/// сервер заменяет все мероприятия пользователя этим снапшотом
+/// (смысл — «перенос», а не «добавление»).
+/// </summary>
+public sealed record SyncRequest
 {
+    public List<SyncEventPayload>? Events { get; init; }
+}
+
+/// <summary>Мероприятие, созданное при синхронизации (с Id и участниками).</summary>
+public sealed record SyncedEventDto
+{
+    public required Guid Id { get; init; }
+    public required string Name { get; init; }
     public required List<ParticipantDto> Participants { get; init; }
     public required SettingsDto Settings { get; init; }
+}
+
+/// <summary>Ответ синхронизации: созданные мероприятия (с Id) и их настройки.</summary>
+public sealed record SyncResponse
+{
+    public required List<SyncedEventDto> Events { get; init; }
 }
 
 /// <summary>

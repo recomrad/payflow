@@ -11,12 +11,17 @@ namespace Payflow.Api;
 /// <summary>
 /// HTTP-эндпоинты Payflow (Minimal API, без MVC-атрибутов).
 ///
+/// Модель данных: у пользователя может быть несколько мероприятий (расчётов).
+/// У каждого — свои участники и настройки. Данные мероприятия доступны по
+/// маршрутам /api/events/{id}/...; мероприятие должно принадлежать
+/// пользователю из сессии, иначе 404 (без раскрытия существования).
+///
 /// Доступ:
 ///  - GET /api/session, GET /api/auth/login, GET /api/auth/callback,
 ///    POST /api/auth/logout — публичные;
 ///  - POST /api/split — с явным списком участников (локальный режим) работает
-///    без сессии; без списка — только для вошедшего (данные из базы);
-///  - остальное (/api/participants, /api/settings, /api/sync) — только
+///    без сессии; по eventId — только для владельца мероприятия;
+///  - остальное (/api/events, участники, настройки, /api/sync) — только
 ///    вошедший, иначе 401 (SessionRequiredException → обработчик Program).
 /// </summary>
 public static class PayflowEndpoints
@@ -105,14 +110,39 @@ public static class PayflowEndpoints
             return Results.NoContent();
         });
 
-        // ---------- Участники (только вошедшие) ----------
+        // ---------- Мероприятия (только вошедшие) ----------
 
-        g.MapGet("/participants", (IAppScope scope, ParticipantService svc) =>
+        // Список мероприятий пользователя (в порядке создания).
+        g.MapGet("/events", (IAppScope scope, EventService svc) =>
+            Results.Ok(svc.List(scope.User.Id)));
+
+        // Создание мероприятия (название опциональное, до 100 символов).
+        g.MapPost("/events", (IAppScope scope, EventService svc, CreateEventPayload? payload) =>
         {
-            var list = svc.List(scope.Event.Id);
+            var ev = svc.Create(scope.User.Id, payload?.Name);
+            return Results.Created($"/api/events/{ev.Id}", ev);
+        });
+
+        // Переименование мероприятия.
+        g.MapPatch("/events/{id:guid}", (IAppScope scope, Guid id, EventService svc, RenameEventPayload? payload) =>
+            Results.Ok(svc.Rename(scope.User.Id, id, payload?.Name)));
+
+        // Удаление мероприятия вместе с его участниками и настройками.
+        g.MapDelete("/events/{id:guid}", (IAppScope scope, Guid id, EventService svc) =>
+        {
+            svc.Delete(scope.User.Id, id);
+            return Results.NoContent();
+        });
+
+        // ---------- Участники мероприятия (только вошедшие) ----------
+
+        g.MapGet("/events/{eventId:guid}/participants", (IAppScope scope, Guid eventId, EventService events, ParticipantService svc) =>
+        {
+            var ev = events.GetOwned(scope.User.Id, eventId);
+            var list = svc.List(eventId);
             return Results.Ok(new
             {
-                @event = new { id = scope.Event.Id, name = scope.Event.Name },
+                @event = new { id = ev.Id, name = ev.Name },
                 count = list.Count,
                 maxParticipants = ParticipantInput.MaxParticipants,
                 participants = list
@@ -121,53 +151,69 @@ public static class PayflowEndpoints
             });
         });
 
-        g.MapPost("/participants", (IAppScope scope, ParticipantService svc, CreateParticipantPayload payload) =>
+        g.MapPost("/events/{eventId:guid}/participants", (IAppScope scope, Guid eventId, EventService events, ParticipantService svc, CreateParticipantPayload payload) =>
         {
-            var p = svc.Create(scope, payload);
-            return Results.Created($"/api/participants/{p.Id}",
+            events.GetOwned(scope.User.Id, eventId);
+            var p = svc.Create(eventId, payload);
+            return Results.Created($"/api/events/{eventId}/participants/{p.Id}",
                 new ParticipantDto(p.Id, p.Name, p.PaidAmount, p.NoShare, p.Position));
         });
 
-        g.MapPatch("/participants/{id:guid}", (IAppScope scope, Guid id, ParticipantService svc, UpdateParticipantPayload payload) =>
+        g.MapPatch("/events/{eventId:guid}/participants/{id:guid}", (IAppScope scope, Guid eventId, Guid id, EventService events, ParticipantService svc, UpdateParticipantPayload payload) =>
         {
-            var p = svc.Update(scope.Event.Id, id, payload);
+            events.GetOwned(scope.User.Id, eventId);
+            var p = svc.Update(eventId, id, payload);
             return Results.Ok(new ParticipantDto(p.Id, p.Name, p.PaidAmount, p.NoShare, p.Position));
         });
 
-        g.MapDelete("/participants/{id:guid}", (IAppScope scope, Guid id, ParticipantService svc) =>
+        g.MapDelete("/events/{eventId:guid}/participants/{id:guid}", (IAppScope scope, Guid eventId, Guid id, EventService events, ParticipantService svc) =>
         {
-            svc.Delete(scope.Event.Id, id);
+            events.GetOwned(scope.User.Id, eventId);
+            svc.Delete(eventId, id);
             return Results.NoContent();
         });
 
-        // ---------- Настройки (только вошедшие; per-user) ----------
+        // ---------- Настройки мероприятия (только вошедшие) ----------
 
-        g.MapGet("/settings", (IAppScope scope, SettingsService settings) =>
-            Results.Ok(new SettingsDto { RoundingMode = settings.GetRoundingMode(scope.User.Id) }));
-
-        g.MapPut("/settings", (IAppScope scope, SettingsService settings, UpdateSettingsPayload payload) =>
+        g.MapGet("/events/{eventId:guid}/settings", (IAppScope scope, Guid eventId, EventService events, SettingsService settings) =>
         {
-            var mode = settings.SetRoundingMode(scope.User.Id, payload.RoundingMode);
+            events.GetOwned(scope.User.Id, eventId);
+            return Results.Ok(new SettingsDto { RoundingMode = settings.GetRoundingMode(eventId) });
+        });
+
+        g.MapPut("/events/{eventId:guid}/settings", (IAppScope scope, Guid eventId, EventService events, SettingsService settings, UpdateSettingsPayload payload) =>
+        {
+            events.GetOwned(scope.User.Id, eventId);
+            var mode = settings.SetRoundingMode(eventId, payload.RoundingMode);
             return Results.Ok(new SettingsDto { RoundingMode = mode });
         });
 
         // ---------- Синхронизация локальных данных (только вошедшие) ----------
 
+        // Снапшот из localStorage: заменяет ВСЕ мероприятия пользователя.
         g.MapPost("/sync", (IAppScope scope, SyncService svc, SyncRequest payload) =>
             Results.Ok(svc.Import(scope, payload)));
 
         // ---------- Расчёт ----------
 
         // Явный список (локальный режим, нет сессии) — чистый расчёт без
-        // базы и без сессии. Список из базы (вошедший) — данные мероприятия
-        // пользователя; без сессии — 401.
+        // базы. По eventId — данные мероприятия владельца (иначе 401/404).
         g.MapPost("/split", (SplitService svc, IServiceProvider sp, SplitRequest request) =>
         {
-            var response = request.Participants is not null
-                ? svc.Compute(Guid.Empty, request)
-                : svc.Compute(sp.GetRequiredService<IAppScope>().Event.Id, request);
+            if (request.Participants is not null)
+            {
+                return Results.Ok(svc.Compute(Guid.Empty, request));
+            }
 
-            return Results.Ok(response);
+            if (request.EventId is null || request.EventId == Guid.Empty)
+            {
+                throw new ValidationException("Укажите список участников или eventId мероприятия.");
+            }
+
+            var scope = sp.GetRequiredService<IAppScope>(); // 401 без сессии
+            var events = sp.GetRequiredService<EventService>();
+            events.GetOwned(scope.User.Id, request.EventId.Value); // 404, если чужое
+            return Results.Ok(svc.Compute(request.EventId.Value, request));
         });
 
         return app;
