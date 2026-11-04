@@ -5,6 +5,9 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>Payflow.Api</RootNamespace>
+    <AssemblyVersion>2026.11.4.1151</AssemblyVersion>
+    <FileVersion>2026.11.4.1151</FileVersion>
+    <UserSecretsId>f92d2cdb-31de-4f03-a27b-a2e78ebfa176</UserSecretsId>
   </PropertyGroup>
 
   <ItemGroup>

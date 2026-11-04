@@ -95,7 +95,7 @@ input:focus, select:focus, button:focus { outline: 2px solid var(--accent); outl
   border-radius: 8px;
   padding: 8px 14px;
   font-size: 0.95rem;
-  cursor: pointer;
+  cursor: pointer;padding-top: 24px;
 }
 .btn:hover { border-color: var(--accent); color: var(--accent-dark); }
 .btn:disabled { opacity: 0.5; cursor: not-allowed; }
@@ -107,8 +107,20 @@ input:focus, select:focus, button:focus { outline: 2px solid var(--accent); outl
 .btn.danger:hover { border-color: var(--danger); color: var(--danger); }
 .btn.small { padding: 4px 10px; font-size: 0.85rem; }
 
-.auth { display: flex; align-items: center; gap: 10px; justify-content: flex-end; }
-.auth-user { font-size: 0.9rem; color: var(--muted, #666); }
+.auth {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    justify-content: center;
+    padding-top: 24px;
+}
+.auth > * { height: 35px; }
+.auth-user {
+    font-size: 0.9rem;
+    color: var(--muted, #666);
+    display: flex;
+    align-items: center;
+}
 
 .banner {
   margin: 10px auto 0;

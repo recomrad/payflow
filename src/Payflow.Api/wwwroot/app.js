@@ -492,16 +492,16 @@ $("#mode").addEventListener("change", () => {
 // имеет настроенный OAuth (authConfigured=true); «Выйти» — при сессии.
 
 function updateAuthUi() {
-  const loginBtn = $("#login-btn");
-  const authArea = $("#auth-area");
-  if (sessionInfo.authenticated) {
-    loginBtn.hidden = true;
-    authArea.hidden = false;
-    $("#auth-user").textContent = sessionInfo.userName || "";
-  } else {
-    authArea.hidden = true;
-    loginBtn.hidden = sessionInfo.authConfigured !== true;
-  }
+    const loginBtn = $("#login-btn");
+    const logoutBtn = $("#logout-btn");
+    if (sessionInfo.authenticated) {
+        loginBtn.hidden = true;
+        logoutBtn.hidden = false;
+        $("#auth-user").textContent = sessionInfo.userName || "";
+    } else {
+        logoutBtn.hidden = true;
+        loginBtn.hidden = sessionInfo.authConfigured !== true;
+    }
 }
 
 $("#login-btn").addEventListener("click", () => {
