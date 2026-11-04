@@ -5,9 +5,9 @@ using Payflow.Core;
 namespace Payflow.Api.Services;
 
 /// <summary>
-/// Настройки приложения (режим округления и т. п.).
-/// Хранятся в SQLite (таблица Settings), восстанавливаются при следующем
-/// открытии приложения.
+/// Настройки пользователя (режим округления и т. п.).
+/// Пер-пользовательские (ключ — UserId + Key), хранятся в SQLite
+/// (таблица Settings), восстанавливаются при следующем входе.
 /// </summary>
 public sealed class SettingsService
 {
@@ -20,10 +20,10 @@ public sealed class SettingsService
         _db = db;
     }
 
-    public RoundingMode GetRoundingMode()
+    public RoundingMode GetRoundingMode(Guid userId)
     {
         var raw = _db.Settings.AsNoTracking()
-            .FirstOrDefault(s => s.Key == RoundingModeKey)?.Value;
+            .FirstOrDefault(s => s.UserId == userId && s.Key == RoundingModeKey)?.Value;
 
         if (raw is null || !RoundingModeInfo.TryParseWire(raw, out var mode))
         {
@@ -33,7 +33,7 @@ public sealed class SettingsService
         return mode;
     }
 
-    public RoundingMode SetRoundingMode(string? wireName)
+    public RoundingMode SetRoundingMode(Guid userId, string? wireName)
     {
         if (string.IsNullOrWhiteSpace(wireName) || !RoundingModeInfo.TryParseWire(wireName, out var mode))
         {
@@ -42,10 +42,10 @@ public sealed class SettingsService
                 $"Неизвестный режим округления «{wireName}». Допустимые: {allowed}.");
         }
 
-        var setting = _db.Settings.FirstOrDefault(s => s.Key == RoundingModeKey);
+        var setting = _db.Settings.FirstOrDefault(s => s.UserId == userId && s.Key == RoundingModeKey);
         if (setting is null)
         {
-            setting = new AppSetting { Key = RoundingModeKey, Value = RoundingModeInfo.ToWire(mode) };
+            setting = new AppSetting { UserId = userId, Key = RoundingModeKey, Value = RoundingModeInfo.ToWire(mode) };
             _db.Settings.Add(setting);
         }
         else

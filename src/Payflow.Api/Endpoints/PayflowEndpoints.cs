@@ -1,136 +1,175 @@
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
+using Payflow.Api.Data;
 using Payflow.Api.Models;
 using Payflow.Api.Services;
+using Payflow.Core;
 
 namespace Payflow.Api;
 
 /// <summary>
-/// REST-эндпоинты приложения. Все проверки прав и валидация — на сервере:
-/// доступ к данным ограничен владельцем мероприятия (IAppScope);
-/// лимит 100 участников, допустимые имена и суммы проверяются в сервисах.
+/// HTTP-эндпоинты Payflow (Minimal API, без MVC-атрибутов).
+///
+/// Доступ:
+///  - GET /api/session, GET /api/auth/login, GET /api/auth/callback,
+///    POST /api/auth/logout — публичные;
+///  - POST /api/split — с явным списком участников (локальный режим) работает
+///    без сессии; без списка — только для вошедшего (данные из базы);
+///  - остальное (/api/participants, /api/settings, /api/sync) — только
+///    вошедший, иначе 401 (SessionRequiredException → обработчик Program).
 /// </summary>
 public static class PayflowEndpoints
 {
     public static IEndpointRouteBuilder MapPayflow(this IEndpointRouteBuilder app)
     {
-        var api = app.MapGroup("/api").WithTags("Payflow");
+        var g = app.MapGroup("/api");
 
-        // ---- Состояние сессии: авторизован ли пользователь ----
-        // v1: внешняя авторизация (Яндекс ID, OAuth 2.0) не настроена —
-        // режим разработки, данные хранит клиент в localStorage браузера.
-        // После включения OAuth этот же эндпоинт будет отдавать
-        // authenticated=true и данные будут жить в базе (см. /api/sync).
-        api.MapGet("/session", () =>
+        // ---------- Сессия ----------
+
+        // Состояние сессии для клиента. authenticated=false — локальный режим
+        // (данные в localStorage браузера); authConfigured=false — OAuth не
+        // настроен на сервере (кнопку входа фронтенд прячет).
+        g.MapGet("/session", (HttpContext ctx, PayflowDbContext db, IOptions<YandexOAuthOptions> options) =>
         {
-            var info = new SessionInfo
+            var user = OAuthSessionService.FindUser(db, ctx);
+            var configured = options.Value.IsConfigured;
+            return Results.Ok(user is null
+                ? new SessionInfo { Authenticated = false, Mode = "local", AuthConfigured = configured }
+                : new SessionInfo
+                {
+                    Authenticated = true,
+                    Mode = "auth",
+                    UserId = user.Id,
+                    UserName = user.DisplayName,
+                    AuthConfigured = configured,
+                });
+        });
+
+        // ---------- Авторизация (OAuth 2.0, Яндекс ID) ----------
+
+        // Шаг 1: редирект к странице входа Яндекса (state — в HttpOnly-cookie).
+        g.MapGet("/auth/login", (HttpContext ctx, OAuthSessionService oauth) =>
+        {
+            if (!oauth.IsConfigured)
             {
-                Authenticated = false,
-                Mode = "dev",
-                UserId = null,
-                UserName = null,
-            };
-            return Results.Ok(info);
-        })
-        .WithName("Session")
-        .Produces<SessionInfo>(StatusCodes.Status200OK);
+                return Results.Json(
+                    new
+                    {
+                        error = "Авторизация не настроена: укажите YandexOAuth:ClientId и " +
+                                "YandexOAuth:ClientSecret в appsettings.json.",
+                    },
+                    statusCode: StatusCodes.Status503ServiceUnavailable);
+            }
 
-        // ---- Синхронизация снапшота localStorage → база ----
-        api.MapPost("/sync", (SyncRequest payload, IAppScope scope, SyncService svc) =>
+            var state = OAuthSessionService.NewState();
+            oauth.SetStateCookie(ctx, state);
+            return Results.Redirect(oauth.BuildAuthorizeUrl(state, oauth.RedirectUriFor(ctx)).ToString());
+        });
+
+        // Шаг 2: Яндекс возвращает code+state (или error). Успех — cookie
+        // сессии и редирект на /; ошибка — редирект на /?auth_error=<текст>,
+        // который фронтенд показывает баннером.
+        g.MapGet("/auth/callback", async (
+            HttpContext ctx,
+            OAuthSessionService oauth,
+            [FromQuery] string? code,
+            [FromQuery] string? state,
+            [FromQuery] string? error,
+            [FromQuery(Name = "error_description")] string? errorDescription,
+            CancellationToken ct) =>
         {
-            var s = scope.Resolve(default);
-            var result = svc.Import(s, payload);
-            return Results.Ok(result);
-        })
-        .WithName("Sync")
-        .Produces<SyncResponse>(StatusCodes.Status200OK)
-        .ProducesProblem(StatusCodes.Status400BadRequest);
+            string? failure = null;
 
-        // ---- Сводка: мероприятие + участники (для отображения списка) ----
-        api.MapGet("/participants", (IAppScope scope, ParticipantService svc) =>
+            if (!string.IsNullOrEmpty(error))
+            {
+                failure = string.IsNullOrWhiteSpace(errorDescription)
+                    ? "Яндекс ID: вход отменён."
+                    : $"Яндекс ID: {errorDescription}";
+            }
+            else
+            {
+                failure = await oauth.HandleCallbackAsync(ctx, code, state, ct);
+            }
+
+            return failure is null
+                ? Results.Redirect("/")
+                : Results.Redirect("/?auth_error=" + Uri.EscapeDataString(failure));
+        });
+
+        // Выход: сбрасываем cookie сессии; данные, уже перенесённые на сервер,
+        // остаются в базе; локальный снапшот (если не перенесён) доступен снова.
+        g.MapPost("/auth/logout", (HttpContext ctx, OAuthSessionService oauth) =>
         {
-            var s = scope.Resolve(default);
-            var list = svc.List(s.Event.Id)
-                .Select(p => new ParticipantDto(p.Id, p.Name, p.PaidAmount, p.NoShare, p.Position))
-                .ToList();
+            oauth.ClearSessionCookie(ctx);
+            return Results.NoContent();
+        });
 
+        // ---------- Участники (только вошедшие) ----------
+
+        g.MapGet("/participants", (IAppScope scope, ParticipantService svc) =>
+        {
+            var list = svc.List(scope.Event.Id);
             return Results.Ok(new
             {
-                Event = new { s.Event.Id, s.Event.Name },
-                Count = list.Count,
-                MaxParticipants = Payflow.Core.ParticipantInput.MaxParticipants,
-                Participants = list,
+                @event = new { id = scope.Event.Id, name = scope.Event.Name },
+                count = list.Count,
+                maxParticipants = ParticipantInput.MaxParticipants,
+                participants = list
+                    .Select(p => new ParticipantDto(p.Id, p.Name, p.PaidAmount, p.NoShare, p.Position))
+                    .ToList(),
             });
-        })
-        .WithName("ListParticipants")
-        .Produces(StatusCodes.Status200OK);
+        });
 
-        // ---- Создание участника ----
-        api.MapPost("/participants", (CreateParticipantPayload payload, IAppScope scope, ParticipantService svc) =>
+        g.MapPost("/participants", (IAppScope scope, ParticipantService svc, CreateParticipantPayload payload) =>
         {
-            var s = scope.Resolve(default);
-            var p = svc.Create(s, payload);
-            return Results.Created($"/api/participants/{p.Id}", ToDto(p));
-        })
-        .WithName("CreateParticipant")
-        .Produces(StatusCodes.Status201Created)
-        .ProducesProblem(StatusCodes.Status400BadRequest);
+            var p = svc.Create(scope, payload);
+            return Results.Created($"/api/participants/{p.Id}",
+                new ParticipantDto(p.Id, p.Name, p.PaidAmount, p.NoShare, p.Position));
+        });
 
-        // ---- Обновление участника ----
-        api.MapPatch("/participants/{participantId:guid}",
-            (Guid participantId, UpdateParticipantPayload payload, IAppScope scope, ParticipantService svc) =>
-            {
-                var s = scope.Resolve(default);
-                var p = svc.Update(s.Event.Id, participantId, payload);
-                return Results.Ok(ToDto(p));
-            })
-            .WithName("UpdateParticipant")
-            .Produces(StatusCodes.Status200OK)
-            .ProducesProblem(StatusCodes.Status400BadRequest)
-            .ProducesProblem(StatusCodes.Status404NotFound);
-
-        // ---- Удаление участника ----
-        api.MapDelete("/participants/{participantId:guid}",
-            (Guid participantId, IAppScope scope, ParticipantService svc) =>
-            {
-                var s = scope.Resolve(default);
-                svc.Delete(s.Event.Id, participantId);
-                return Results.NoContent();
-            })
-            .WithName("DeleteParticipant")
-            .Produces(StatusCodes.Status204NoContent)
-            .ProducesProblem(StatusCodes.Status404NotFound);
-
-        // ---- Расчёт: доли, балансы, минимизированные переводы ----
-        api.MapPost("/split", (SplitRequest request, IAppScope scope, SplitService svc) =>
+        g.MapPatch("/participants/{id:guid}", (IAppScope scope, Guid id, ParticipantService svc, UpdateParticipantPayload payload) =>
         {
-            var s = scope.Resolve(default);
-            var result = svc.Compute(s.Event.Id, request);
-            return Results.Ok(result);
-        })
-        .WithName("Split")
-        .Produces(StatusCodes.Status200OK)
-        .ProducesProblem(StatusCodes.Status400BadRequest);
+            var p = svc.Update(scope.Event.Id, id, payload);
+            return Results.Ok(new ParticipantDto(p.Id, p.Name, p.PaidAmount, p.NoShare, p.Position));
+        });
 
-        // ---- Настройки (режим округления сохраняется между сессиями) ----
-        api.MapGet("/settings", (SettingsService svc) =>
+        g.MapDelete("/participants/{id:guid}", (IAppScope scope, Guid id, ParticipantService svc) =>
         {
-            var dto = new SettingsDto { RoundingMode = svc.GetRoundingMode() };
-            return Results.Ok(dto);
-        })
-        .WithName("GetSettings")
-        .Produces(StatusCodes.Status200OK);
+            svc.Delete(scope.Event.Id, id);
+            return Results.NoContent();
+        });
 
-        api.MapPut("/settings", (UpdateSettingsPayload payload, SettingsService svc) =>
+        // ---------- Настройки (только вошедшие; per-user) ----------
+
+        g.MapGet("/settings", (IAppScope scope, SettingsService settings) =>
+            Results.Ok(new SettingsDto { RoundingMode = settings.GetRoundingMode(scope.User.Id) }));
+
+        g.MapPut("/settings", (IAppScope scope, SettingsService settings, UpdateSettingsPayload payload) =>
         {
-            var mode = svc.SetRoundingMode(payload.RoundingMode);
+            var mode = settings.SetRoundingMode(scope.User.Id, payload.RoundingMode);
             return Results.Ok(new SettingsDto { RoundingMode = mode });
-        })
-        .WithName("PutSettings")
-        .Produces(StatusCodes.Status200OK)
-        .ProducesProblem(StatusCodes.Status400BadRequest);
+        });
+
+        // ---------- Синхронизация локальных данных (только вошедшие) ----------
+
+        g.MapPost("/sync", (IAppScope scope, SyncService svc, SyncRequest payload) =>
+            Results.Ok(svc.Import(scope, payload)));
+
+        // ---------- Расчёт ----------
+
+        // Явный список (локальный режим, нет сессии) — чистый расчёт без
+        // базы и без сессии. Список из базы (вошедший) — данные мероприятия
+        // пользователя; без сессии — 401.
+        g.MapPost("/split", (SplitService svc, IServiceProvider sp, SplitRequest request) =>
+        {
+            var response = request.Participants is not null
+                ? svc.Compute(Guid.Empty, request)
+                : svc.Compute(sp.GetRequiredService<IAppScope>().Event.Id, request);
+
+            return Results.Ok(response);
+        });
 
         return app;
     }
-
-    private static ParticipantDto ToDto(Data.EventParticipant p) =>
-        new(p.Id, p.Name, p.PaidAmount, p.NoShare, p.Position);
 }

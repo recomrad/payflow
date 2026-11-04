@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using Payflow.Api;
 using Payflow.Api.Data;
+using Payflow.Api.Models;
 using Payflow.Api.Services;
 using Payflow.Core;
 
@@ -15,25 +16,33 @@ var connectionString = builder.Configuration.GetConnectionString("Payflow")
 
 builder.Services.AddDbContext<PayflowDbContext>(o => o.UseSqlite(connectionString));
 
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddHttpClient();
+
+// OAuth 2.0 (Яндекс ID): секция "YandexOAuth" в appsettings.json.
+builder.Services.Configure<YandexOAuthOptions>(builder.Configuration.GetSection("YandexOAuth"));
+builder.Services.AddSingleton<IIdentityProvider, YandexIdentityProvider>();
+builder.Services.AddScoped<OAuthSessionService>();
+
 builder.Services.AddScoped<ParticipantService>();
 builder.Services.AddScoped<SplitService>();
 builder.Services.AddScoped<SettingsService>();
 builder.Services.AddScoped<SyncService>();
-// Режим разработки: один локальный пользователь (до внешней авторизации).
-builder.Services.AddScoped<IAppScope, LocalAppScope>();
+
+// Данные — только для вошедшего: пользователь и мероприятие из cookie-сессии.
+builder.Services.AddScoped<IAppScope, SessionAppScope>();
 
 builder.Services.ConfigureHttpJsonOptions(o =>
     o.SerializerOptions.Converters.Add(new RoundingModeJsonConverter()));
 
 var app = builder.Build();
 
-// Чистая база: применяем миграции, затем seed локального пользователя
-// и мероприятия по умолчанию.
+// Чистая база: применяем миграции. Пользователей и seed-данных нет:
+// учётные записи создаются при первой авторизации через провайдера.
 using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<PayflowDbContext>();
     db.Database.Migrate();
-    db.Seed();
 }
 
 // Понятные ошибки API на русском; необработанные — 500 без деталей.
@@ -44,13 +53,14 @@ app.UseExceptionHandler(err =>
         var ex = ctx.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>()?.Error;
         (int status, string message) = ex switch
         {
+            SessionRequiredException => (StatusCodes.Status401Unauthorized, "Требуется вход в аккаунт."),
             ValidationException ve => (StatusCodes.Status400BadRequest, ve.Message),
             NotFoundException nf => (StatusCodes.Status404NotFound, nf.Message),
             BadHttpRequestException => (StatusCodes.Status400BadRequest, "Некорректный запрос."),
             _ => (StatusCodes.Status500InternalServerError, "Внутренняя ошибка приложения. Попробуйте ещё раз."),
         };
 
-        if (ex is not (ValidationException or NotFoundException or BadHttpRequestException))
+        if (ex is not (SessionRequiredException or ValidationException or NotFoundException or BadHttpRequestException))
         {
             ctx.RequestServices.GetRequiredService<ILogger<Program>>().LogError(ex, "Необработанная ошибка: {Path}", ctx.Request.Path);
         }

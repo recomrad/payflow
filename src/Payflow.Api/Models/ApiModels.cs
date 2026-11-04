@@ -67,18 +67,19 @@ public sealed record SyncResponse
 
 /// <summary>
 /// Состояние сессии для клиента.
-/// <c>Authenticated = false</c> (режим «dev», OAuth не настроен) — данные
-/// хранит сам клиент (localStorage браузера); сервер выступает только
-/// расчётным движком. <c>Authenticated = true</c> — данные хранятся на
-/// сервере в базе данных.
+/// <c>Authenticated = false</c> — локальный режим: данные хранит сам клиент
+/// (localStorage браузера), сервер выступает только расчётным движком.
+/// <c>Authenticated = true</c> — данные хранятся на сервере в базе данных.
 /// </summary>
 public sealed record SessionInfo
 {
     public required bool Authenticated { get; init; }
-    /// <summary>"dev" — режим разработки без авторизации; "auth" — внешняя OAuth-сессия.</summary>
+    /// <summary>"local" — нет сессии; "auth" — внешняя OAuth-сессия.</summary>
     public required string Mode { get; init; }
     public Guid? UserId { get; init; }
     public string? UserName { get; init; }
+    /// <summary>Настроена ли авторизация на сервере (clientId/secret заданы).</summary>
+    public required bool AuthConfigured { get; init; }
 }
 
 /// <summary>Статус минимизации переводов для клиента.</summary>

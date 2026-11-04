@@ -63,44 +63,10 @@ public class PayflowDbContext : DbContext
 
         b.Entity<AppSetting>(e =>
         {
-            e.HasKey(x => x.Key);
+            // Пер-пользовательские настройки: составной ключ (UserId, Key).
+            e.HasKey(x => new { x.UserId, x.Key });
             e.Property(x => x.Key).HasMaxLength(100);
             e.Property(x => x.Value).HasMaxLength(200);
         });
-    }
-
-    /// <summary>
-    /// Разовый seed: локальный пользователь и событие по умолчанию.
-    /// Режим разработки (до появления внешней авторизации) — документирован
-    /// в README: приложение работает с одним локальным владельцем данных.
-    /// </summary>
-    public void Seed()
-    {
-        if (!Users.Any())
-        {
-            Users.Add(new User { DisplayName = "Локальный пользователь" });
-            SaveChanges();
-        }
-
-        var owner = Users.OrderBy(u => u.CreatedAtUtc).First();
-        if (!ExpenseEvents.Any(e => e.OwnerUserId == owner.Id))
-        {
-            ExpenseEvents.Add(new ExpenseEvent
-            {
-                Name = "Совместные расходы",
-                OwnerUserId = owner.Id,
-            });
-            SaveChanges();
-        }
-
-        if (!Settings.Any(s => s.Key == SettingsService.RoundingModeKey))
-        {
-            Settings.Add(new AppSetting
-            {
-                Key = SettingsService.RoundingModeKey,
-                Value = RoundingModeInfo.ToWire(RoundingModeInfo.Default),
-            });
-            SaveChanges();
-        }
     }
 }

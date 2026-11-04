@@ -63,7 +63,7 @@ function validateAmount(raw) {
 //            хранятся в localStorage браузера в виде JSON. Сервер при этом
 //            используется только как расчётный движок: POST /api/split
 //            принимает явный список участников и ничего не сохраняет.
-//            При будущей авторизации (OAuth 2.0, Яндекс ID) снапшот
+//            При авторизации (OAuth 2.0, Яндекс ID) снапшот
 //            переносится в базу: POST /api/sync.
 //
 // "server" — пользователь авторизован: данные живут в базе на сервере,
@@ -72,7 +72,7 @@ function validateAmount(raw) {
 // Режим определяется при старте по ответу GET /api/session.
 
 let dataMode = "local";
-let sessionInfo = { authenticated: false, mode: "dev", userId: null, userName: null };
+let sessionInfo = { authenticated: false, mode: "local", userId: null, userName: null };
 
 const LS_KEY = "payflow.local.v1";
 
@@ -484,6 +484,52 @@ $("#mode").addEventListener("change", () => {
   if (dataMode === "local") writeLocal();
 });
 
+// ---------- Авторизация (Яндекс ID, OAuth 2.0) ----------
+//
+// Весь поток — на сервере: /api/auth/login → редирект к провайдеру →
+// /api/auth/callback. В браузере только HttpOnly-cookie (state, сессия);
+// JS их не читает. Кнопка «Войти» показывается, только если сервер
+// имеет настроенный OAuth (authConfigured=true); «Выйти» — при сессии.
+
+function updateAuthUi() {
+  const loginBtn = $("#login-btn");
+  const authArea = $("#auth-area");
+  if (sessionInfo.authenticated) {
+    loginBtn.hidden = true;
+    authArea.hidden = false;
+    $("#auth-user").textContent = sessionInfo.userName || "";
+  } else {
+    authArea.hidden = true;
+    loginBtn.hidden = sessionInfo.authConfigured !== true;
+  }
+}
+
+$("#login-btn").addEventListener("click", () => {
+  window.location.href = "/api/auth/login";
+});
+
+$("#logout-btn").addEventListener("click", async () => {
+  try {
+    await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" });
+  } finally {
+    // После выхода — локальный режим; снапшот в localStorage (если не
+    // переносился) снова доступен, а уже перенесённые данные остаются в базе.
+    window.location.href = "/";
+  }
+});
+
+// Баннер с ошибкой входа (callback редиректит на /?auth_error=…):
+// показать и убрать параметр из URL, чтобы при F5 не всплывал снова.
+function showAuthErrorFromUrl() {
+  const params = new URLSearchParams(window.location.search);
+  const err = params.get("auth_error");
+  if (!err) return;
+  show($("#auth-banner"), err);
+  params.delete("auth_error");
+  const qs = params.toString();
+  history.replaceState(null, "", window.location.pathname + (qs ? "?" + qs : ""));
+}
+
 // ---------- Старт ----------
 
 function updateStorageHint() {
@@ -493,6 +539,7 @@ function updateStorageHint() {
 }
 
 (async function init() {
+  showAuthErrorFromUrl();
   try {
     sessionInfo = await api("/api/session");
     dataMode = sessionInfo.authenticated ? "server" : "local";
@@ -501,6 +548,8 @@ function updateStorageHint() {
     show($("#form-error"), "Не удалось подключиться к серверу: " + e.message);
     return;
   }
+
+  updateAuthUi();
 
   if (dataMode === "server" && localStorage.getItem(LS_KEY)) {
     // Авторизация: переносим локальный снапшот в базу и очищаем его.

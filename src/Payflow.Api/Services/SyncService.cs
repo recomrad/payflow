@@ -26,7 +26,7 @@ public sealed class SyncService
         _settings = settings;
     }
 
-    public SyncResponse Import(AppScope scope, SyncRequest payload)
+    public SyncResponse Import(IAppScope scope, SyncRequest payload)
     {
         var list = payload.Participants ?? new List<SnapshotParticipant>();
         if (list.Count > ParticipantInput.MaxParticipants)
@@ -76,10 +76,10 @@ public sealed class SyncService
             created.Add(p);
         }
 
-        // 3) Настройки из снапшота (режим округления).
+        // 3) Настройки из снапшота (режим округления) — в настройки пользователя.
         if (payload.Settings is not null)
         {
-            _settings.SetRoundingMode(payload.Settings.RoundingMode);
+            _settings.SetRoundingMode(scope.User.Id, payload.Settings.RoundingMode);
         }
 
         _db.SaveChanges();
@@ -89,7 +89,7 @@ public sealed class SyncService
             Participants = created
                 .Select(p => new ParticipantDto(p.Id, p.Name, p.PaidAmount, p.NoShare, p.Position))
                 .ToList(),
-            Settings = new SettingsDto { RoundingMode = _settings.GetRoundingMode() },
+            Settings = new SettingsDto { RoundingMode = _settings.GetRoundingMode(scope.User.Id) },
         };
     }
 }

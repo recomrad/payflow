@@ -10,7 +10,14 @@
   <header class="app-header">
     <h1>Payflow</h1>
     <p class="subtitle">Справедливый расчёт скидываний с минимальным числом переводов</p>
+    <div class="auth" id="auth-area" hidden>
+      <span id="auth-user" class="auth-user"></span>
+      <button type="button" class="btn small" id="logout-btn">Выйти</button>
+    </div>
+    <button type="button" class="btn small" id="login-btn" hidden>Войти через Яндекс ID</button>
   </header>
+
+  <p class="banner" id="auth-banner" role="alert" hidden></p>
 
   <main class="layout">
     <section class="card" aria-labelledby="participants-heading">

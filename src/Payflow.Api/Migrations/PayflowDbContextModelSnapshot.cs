@@ -19,6 +19,9 @@ namespace Payflow.Api.Migrations
 
             modelBuilder.Entity("Payflow.Api.Data.AppSetting", b =>
                 {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Key")
                         .HasMaxLength(100)
                         .HasColumnType("TEXT");
@@ -28,7 +31,7 @@ namespace Payflow.Api.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("TEXT");
 
-                    b.HasKey("Key");
+                    b.HasKey("UserId", "Key");
 
                     b.ToTable("Settings");
                 });

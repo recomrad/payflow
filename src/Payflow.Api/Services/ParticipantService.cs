@@ -28,7 +28,7 @@ public sealed class ParticipantService
             .ToList();
     }
 
-    public EventParticipant Create(AppScope scope, CreateParticipantPayload payload)
+    public EventParticipant Create(IAppScope scope, CreateParticipantPayload payload)
     {
         var name = (payload.Name ?? string.Empty).Trim();
         if (!ParticipantInput.TryValidateName(name, out var nameError))
