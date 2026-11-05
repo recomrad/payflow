@@ -211,14 +211,6 @@ input:focus, select:focus, button:focus {
             color: #fff;
         }
 
-    .btn.big {
-        width: 100%;
-        padding: 12px;
-        font-size: 1.05rem;
-        font-weight: 600;
-        margin-bottom: 8px;
-    }
-
     .btn.danger {
         color: var(--danger);
     }

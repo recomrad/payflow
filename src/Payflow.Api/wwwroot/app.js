@@ -495,14 +495,14 @@ function renderEditForm(li, p) {
                 touchEvent(ev);
                 writeLocalState();
                 renderList();
-                return;
+            } else {
+                await api(`/api/events/${currentEventId}/participants/${p.id}`, {
+                    method: "PATCH",
+                    body: JSON.stringify(payload),
+                });
+                await loadParticipants();
             }
-
-            await api(`/api/events/${currentEventId}/participants/${p.id}`, {
-                method: "PATCH",
-                body: JSON.stringify(payload),
-            });
-            await loadParticipants();
+            await recalc(); // участник изменился — результат пересчитываем сразу
         } catch (e) {
             show(err, e.message);
         }
@@ -560,13 +560,18 @@ async function removeParticipant(id) {
         const ev = getCurrentEvent();
         if (!ev) return;
         ev.participants = ev.participants.filter(p => p.id !== id);
+        // Глобальный список — ссылка на старый массив (loadParticipants
+        // присваивал ev.participants). Синхронизируем ссылку: иначе
+        // renderList/счётчик рисуют уже удалённого участника.
+        participants = ev.participants;
         touchEvent(ev);
         writeLocalState();
         renderList();
-        return;
+    } else {
+        await api(`/api/events/${currentEventId}/participants/${id}`, { method: "DELETE" });
+        await loadParticipants();
     }
-    await api(`/api/events/${currentEventId}/participants/${id}`, { method: "DELETE" });
-    await loadParticipants();
+    await recalc(); // список изменился — результат пересчитываем сразу
 }
 
 // ---------- Настройки активного мероприятия ----------
@@ -722,9 +727,14 @@ function renderSplitResult(data) {
         `режим округления: ${$("#mode").selectedOptions[0].textContent}.`);
 }
 
+// Токен расчёта: при быстрых изменениях (добавил/удалил/поправил)
+// запросы могут пересекаться — в панель попадает только результат
+// САМОГО ПОСЛЕДНЕГО, более ранние отбрасываются.
+let calcToken = 0;
+
 async function doSplit() {
     show($("#split-error"), "");
-    $("#split-btn").disabled = true;
+    const token = ++calcToken;
     try {
         await saveSettings();
         const body = { roundingMode: $("#mode").value };
@@ -744,11 +754,11 @@ async function doSplit() {
             method: "POST",
             body: JSON.stringify(body),
         });
+        if (token !== calcToken) return; // новое изменение уже пересчитало
         renderSplitResult(data);
     } catch (e) {
+        if (token !== calcToken) return;
         show($("#split-error"), e.message);
-    } finally {
-        $("#split-btn").disabled = false;
     }
 }
 
@@ -774,12 +784,11 @@ $("#add-form").addEventListener("submit", async (e) => {
         $("#add-form").reset();
         show($("#form-error"), "");
         $("#add-name").focus();
+        await recalc(); // результат обновляется сразу, без отдельной кнопки
     } catch (err) {
         show($("#form-error"), err.message);
     }
 });
-
-$("#split-btn").addEventListener("click", doSplit);
 
 $("#mode").addEventListener("change", () => {
     if (dataMode === "local") {
@@ -789,6 +798,7 @@ $("#mode").addEventListener("change", () => {
             writeLocalState();
         }
     }
+    recalc(); // режим округления — параметр расчёта, результат пересчитываем
 });
 
 // ---------- События: панель мероприятий ----------
@@ -864,6 +874,20 @@ async function loadCurrentEventData() {
     renderEventSelect();
 }
 
+// Автоматический пересчёт: после каждого добавления/удаления/изменения
+// участника (и смены режима округления) результат пересчитывается —
+// всегда соответствует текущему списку участников. Меньше двух
+// участников — считать нечего: результат очищаем без запроса к серверу.
+async function recalc() {
+    if (participants.length < 2) {
+        $("#result").hidden = true;
+        show($("#split-error"), "");
+        show($("#split-info"), "");
+        return;
+    }
+    await doSplit();
+}
+
 // Результат расчёта всегда соответствует АКТИВНОМУ мероприятию:
 // при его переключении/создании/удалении форму сбрасываем, а расчёт
 // пересчитываем (или очищаем, если участников нет) — чтобы на экране
@@ -871,13 +895,7 @@ async function loadCurrentEventData() {
 async function refreshCalculation() {
     $("#add-form").reset();
     show($("#form-error"), "");
-    if (participants.length === 0) {
-        $("#result").hidden = true;
-        show($("#split-error"), "");
-        show($("#split-info"), "");
-        return;
-    }
-    await doSplit();
+    await recalc();
 }
 
 // ---------- Авторизация (Яндекс ID, OAuth 2.0) ----------
@@ -995,6 +1013,7 @@ function updateStorageHint() {
         applyRoundingMode(ev ? ev.settings.roundingMode : "up1");
         renderEventSelect();
         renderList();
+        await recalc(); // если список уже есть — показываем результат сразу
     }
 
     updateStorageHint();
