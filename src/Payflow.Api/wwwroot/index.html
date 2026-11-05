@@ -32,9 +32,10 @@
       </span>
     </div>
     <form id="event-name-form" class="event-name-form" hidden novalidate>
-      <input type="text" id="event-name-input" maxlength="100" autocomplete="off"
-             placeholder="Название мероприятия, например «Отпуск в горах»">
-      <button type="submit" class="btn small primary">Сохранить</button>
+      <label class="event-name-label" for="event-name-input" id="event-name-label">Название (необязательно):</label>
+      <input type="text" id="event-name-input" name="event-name" maxlength="100" autocomplete="off"
+             placeholder="Например, Отпуск">
+      <button type="submit" class="btn small primary" id="event-name-submit">Создать</button>
       <button type="button" class="btn small" id="event-name-cancel">Отмена</button>
       <p class="error" id="event-error" role="alert" hidden></p>
     </form>

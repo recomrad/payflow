@@ -81,8 +81,8 @@ function newLocalId() {
 //
 // "server" — пользователь авторизован: мероприятия живут в базе на сервере,
 //            CRUD идёт через /api/events/.... При авторизации локальный
-//            снапшот переносится: POST /api/sync (сервер ЗАМЕНЯЕТ все
-//            мероприятия пользователя снапшотом).
+//            снапшот переносится: POST /api/sync (сервер ДОБАВЛЯЕТ
+//            мероприятия снапшота в профиль; существующие не удаляются).
 //
 // У пользователя может быть несколько мероприятий; активное выбирается
 // в панели «Мероприятие». Все данные активного мероприятия (участники,
@@ -331,23 +331,38 @@ async function deleteEvent(id) {
     }
 }
 
-// Панель «название»: общий для создания и переименования.
+// Панель «название»: одна форма на создание и переименование, но подпись
+// и кнопка зависят от действия — состояние панели всегда однозначно.
 let eventNameAction = null; // "create" | "rename" | null
 let eventNameTargetId = null;
 
 function showEventNameForm(action, targetId, preset) {
     eventNameAction = action;
     eventNameTargetId = targetId || null;
-    $("#event-name-input").value = preset || "";
+    const input = $("#event-name-input");
+    input.value = preset || "";
+    if (action === "rename") {
+        $("#event-name-label").textContent = "Новое название мероприятия:";
+        $("#event-name-submit").textContent = "Сохранить";
+    } else {
+        $("#event-name-label").textContent = "Название (необязательно):";
+        $("#event-name-submit").textContent = "Создать";
+    }
     $("#event-name-form").hidden = false;
     show($("#event-error"), "");
-    $("#event-name-input").focus();
+    input.focus();
+    // При переименовании старое название выбрано целиком: новый текст
+    // просто заменяет его, не смешиваясь со старым.
+    input.select();
 }
 
 function hideEventNameForm() {
     eventNameAction = null;
     eventNameTargetId = null;
     $("#event-name-form").hidden = true;
+    // Поле чистим: чтобы при следующем открытии в нём не оставался
+    // текст от прошлой операции (заводило в заблуждение).
+    $("#event-name-input").value = "";
     show($("#event-error"), "");
 }
 
@@ -356,6 +371,9 @@ async function switchEvent(id) {
     currentEventId = id;
     if (dataMode === "local") writeLocalState();
     await loadCurrentEventData();
+    // Результат пересчитываем сразу, чтобы форма не оставалась
+    // от предыдущего мероприятия.
+    await refreshCalculation();
 }
 
 // ---------- Участники активного мероприятия ----------
@@ -590,12 +608,23 @@ async function saveSettings() {
 
 // ---------- Синхронизация при авторизации ----------
 
-// Перенос локальных мероприятий в базу. Сервер ЗАМЕНЯЕТ все мероприятия
-// пользователя снапшотом и возвращает созданные (с серверными Id).
+// Перенос локальных мероприятий в профиль. Сервер ДОБАВЛЯЕТ мероприятия
+// снапшота (merge), существующие мероприятия не удаляются; ответ —
+// созданные мероприятия с серверными Id в том же порядке.
 async function syncLocalData() {
     const state = readLocalState();
     if (!state || state.events.length === 0) {
-        return { events: [], currentEventId: null };
+        return null;
+    }
+
+    // Снапшот без реальных данных (нет ни одного участника) переносить
+    // незачем: это защита от «призрачного» пустого мероприятия, которое
+    // страница могла автоматически записать в localStorage.
+    const hasContent = state.events.some(ev => ev.participants && ev.participants.length > 0);
+    if (!hasContent) {
+        localStorage.removeItem(LS_KEY);
+        localStorage.removeItem(LS_KEY_LEGACY);
+        return null;
     }
 
     const currentIndex = state.events.findIndex(e => e.id === state.currentEventId);
@@ -612,30 +641,15 @@ async function syncLocalData() {
     };
 
     const resp = await api("/api/sync", { method: "POST", body: JSON.stringify(payload) });
-    const serverEvents = (resp && resp.events) || [];
+    const created = (resp && resp.events) || [];
 
-    // Порядок сохранён: активное мероприятие клиента стало тем же по
-    // индексу на сервере.
-    let serverCurrentId = serverEvents[0] && serverEvents[0].id;
-    if (currentIndex >= 0 && serverEvents[currentIndex]) {
-        serverCurrentId = serverEvents[currentIndex].id;
+    // Порядок сохранён: активное мероприятие клиента — под тем же
+    // индексом в списке созданных (сервер добавляет снапшот целиком).
+    const active = (currentIndex >= 0 && created[currentIndex]) || created[0];
+    if (active && active.id) {
+        currentEventId = active.id;
     }
-
-    // Актуализируем локальное состояние до загрузки со сервера — так
-    // участники/настройки активного мероприятия уже известны.
-    events = serverEvents.map(e => ({ id: e.id, name: e.name }));
-    currentEventId = serverCurrentId;
-
-    // Участники активного мероприятия — из ответа синхронизации.
-    const current = serverEvents.find(e => e.id === serverCurrentId);
-    if (current) {
-        participants = current.participants || [];
-        if (current.settings && current.settings.roundingMode) {
-            applyRoundingMode(current.settings.roundingMode);
-        }
-    }
-
-    return { events: serverEvents, currentEventId: serverCurrentId };
+    return created;
 }
 
 // ---------- Расчёт ----------
@@ -811,7 +825,14 @@ $("#event-name-cancel").addEventListener("click", hideEventNameForm);
 
 $("#event-name-form").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const name = $("#event-name-input").value;
+    const name = $("#event-name-input").value.trim();
+    // Переименование в пустое имя запрещено: раньше пустое поле
+    // молча превращалось в «Мероприятие» и выглядело как
+    // «название не сохранилось».
+    if (eventNameAction === "rename" && name.length === 0) {
+        show($("#event-error"), "Введите название: переименование в пустое имя запрещено.");
+        return;
+    }
     const err = validateEventName(name);
     show($("#event-error"), err);
     if (err) return;
@@ -833,6 +854,7 @@ $("#event-name-form").addEventListener("submit", async (e) => {
 async function afterEventListChanged() {
     renderEventSelect();
     await loadCurrentEventData();
+    await refreshCalculation();
 }
 
 // Загрузка данных активного мероприятия (участники + настройки).
@@ -840,6 +862,22 @@ async function loadCurrentEventData() {
     await loadParticipants();
     await loadSettings();
     renderEventSelect();
+}
+
+// Результат расчёта всегда соответствует АКТИВНОМУ мероприятию:
+// при его переключении/создании/удалении форму сбрасываем, а расчёт
+// пересчитываем (или очищаем, если участников нет) — чтобы на экране
+// не оставался результат от другого мероприятия.
+async function refreshCalculation() {
+    $("#add-form").reset();
+    show($("#form-error"), "");
+    if (participants.length === 0) {
+        $("#result").hidden = true;
+        show($("#split-error"), "");
+        show($("#split-info"), "");
+        return;
+    }
+    await doSplit();
 }
 
 // ---------- Авторизация (Яндекс ID, OAuth 2.0) ----------
@@ -904,14 +942,16 @@ function updateStorageHint() {
     updateAuthUi();
 
     if (dataMode === "server") {
-        // Авторизация: переносим локальные мероприятия в базу.
+        // Авторизация: переносим локальные мероприятия в профиль
+        // (сервер добавляет их, существующие не трогает).
         if (hasLocalState()) {
             var synced = false;
             try {
                 await syncLocalData();
                 synced = true;
             } catch (e) {
-                show($("#form-error"), "Не удалось синхронизировать данные: " + e.message);
+                show($("#form-error"), "Не удалось синхронизировать данные: " + e.message +
+                    " (локальные данные сохранены в браузере)");
             }
             // Локальный снапшот удаляем только при успешном переносе —
             // иначе при сбое сети/сервера данные пользователя пропадут.
@@ -929,20 +969,27 @@ function updateStorageHint() {
             return;
         }
 
-        // Если syncLocalData уже заполнил participants активного мероприятия,
-        // не перечитываем его дважды; в любом случае сверяемся с сервером.
+        // Данные активного мероприятия — со сервера; расчёт пересчитываем
+        // сразу, чтобы результат соответствовал именно активному
+        // мероприятию (а не тому, что было в форме ранее).
         try {
             await loadCurrentEventData();
+            await refreshCalculation();
         } catch (e) {
             show($("#form-error"), "Не удалось загрузить данные: " + e.message);
             return;
         }
     } else {
         // Локальный режим: состояние из localStorage (с миграцией из v1).
+        // Если в браузере ничего не сохранено, снапшот НЕ создаём:
+        // иначе при входе сработала бы «призрачная» синхронизация
+        // пустого мероприятия (баг: вход в аккаунт убивал список).
         const state = readLocalState();
         events = state.events;
         currentEventId = state.currentEventId;
-        writeLocalState(); // нормализуем схему (v1 -> v2)
+        if (hasLocalState()) {
+            writeLocalState(); // нормализуем схему (v1 -> v2)
+        }
         const ev = getCurrentEvent();
         participants = ev ? ev.participants : [];
         applyRoundingMode(ev ? ev.settings.roundingMode : "up1");

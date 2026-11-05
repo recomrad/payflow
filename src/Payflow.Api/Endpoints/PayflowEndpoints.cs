@@ -190,7 +190,8 @@ public static class PayflowEndpoints
 
         // ---------- Синхронизация локальных данных (только вошедшие) ----------
 
-        // Снапшот из localStorage: заменяет ВСЕ мероприятия пользователя.
+        // Снапшот из localStorage: ДОБАВЛЯЕТ мероприятия в профиль
+        // (существующие не удаляются); пустой снапшот — 400.
         g.MapPost("/sync", (IAppScope scope, SyncService svc, SyncRequest payload) =>
             Results.Ok(svc.Import(scope, payload)));
 

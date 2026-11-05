@@ -7,14 +7,17 @@ namespace Payflow.Api.Services;
 
 /// <summary>
 /// Синхронизация локальных данных клиента (JSON из localStorage) с базой.
-/// Вызывается при авторизации пользователя: сервер ЗАМЕНЯЕТ все мероприятия
-/// пользователя событиями из снапшота (смысл — «перенос», а не
-/// «добавление») — вместе с их участниками и настройками.
+/// Вызывается при авторизации пользователя: сервер ДОБАВЛЯЕТ события из
+/// снапшота в профиль (merge: «перенос» локальных данных, а не замена) —
+/// вместе с их участниками и настройками. Существующие на сервере
+/// мероприятия не удаляются: вход в аккаунт никогда не стирает данные.
+/// Пустой снапшот — 400.
 ///
 /// Валидация выполняется полностью ДО записи: при ошибке база не меняется.
 /// Правила — те же, что у CRUD: лимит 100 участников на мероприятие,
-/// имя 1..100 символов, сумма 0..999_999_999 ₽, лимит мероприятий;
-/// одинаковые имена участников разрешены (ключ — внутренний Id).
+/// имя 1..100 символов, сумма 0..999_999_999 ₽, лимит мероприятий
+/// (с учётом уже существующих); одинаковые имена участников разрешены
+/// (ключ — внутренний Id).
 /// </summary>
 public sealed class SyncService
 {
@@ -30,10 +33,17 @@ public sealed class SyncService
     public SyncResponse Import(IAppScope scope, SyncRequest payload)
     {
         var events = payload.Events ?? new List<SyncEventPayload>();
-        if (events.Count > EventService.MaxEvents)
+        if (events.Count == 0)
+        {
+            throw new ValidationException("Снапшот пуст: нечего синхронизировать.");
+        }
+
+        var userId = scope.User.Id;
+        var existingCount = _db.ExpenseEvents.Count(e => e.OwnerUserId == userId);
+        if (existingCount + events.Count > EventService.MaxEvents)
         {
             throw new ValidationException(
-                $"Слишком много мероприятий: максимум {EventService.MaxEvents}.");
+                $"Недостаточно места: на профиле уже {existingCount} из {EventService.MaxEvents} мероприятий.");
         }
 
         // 1) Полная валидация всего снапшота до изменения базы.
@@ -82,14 +92,9 @@ public sealed class SyncService
             validated.Add((name, parts, roundingMode));
         }
 
-        // 2) Замена всех мероприятий пользователя снапшотом (порядок сохранён).
-        var userId = scope.User.Id;
+        // 2) Добавление мероприятий снапшота в профиль (порядок сохранён);
+        //    существующие мероприятия пользователя не трогаются.
         var now = DateTime.UtcNow;
-
-        var existing = _db.ExpenseEvents
-            .Where(e => e.OwnerUserId == userId)
-            .ToList();
-        _db.ExpenseEvents.RemoveRange(existing);
 
         var created = new List<SyncedEventDto>(validated.Count);
         foreach (var (name, parts, roundingMode) in validated)

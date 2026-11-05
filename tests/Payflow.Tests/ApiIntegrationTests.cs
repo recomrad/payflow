@@ -368,10 +368,13 @@ public sealed class ApiIntegrationTests : IDisposable
         Assert.Equal(2, e0.GetProperty("participants").GetArrayLength());
         Assert.Equal("up10", e0.GetProperty("settings").GetProperty("roundingMode").GetString());
 
-        // Снапшот ЗАМЕНИЛ все мероприятия: старое «Совместные расходы» исчезло.
+        // Снапшот ДОБАВЛЕН в профиль: старое «Совместные расходы» сохранилось
+        // (вход в аккаунт не стирает данные), новые — после него.
         var list = await GetAsync<List<EventDto>>(_client, "/api/events");
-        Assert.Equal(2, list.Count);
-        Assert.DoesNotContain(list, e => e.Name == "Совместные расходы");
+        Assert.Equal(3, list.Count);
+        Assert.Equal("Совместные расходы", list[0].Name);
+        Assert.Equal("Отпуск", list[1].Name);
+        Assert.Equal("Поездка", list[2].Name);
 
         var e0Id = e0.GetProperty("id").GetString()!;
         var evList = await GetAsync<ListResponse>(_client, $"/api/events/{e0Id}/participants");
@@ -382,10 +385,12 @@ public sealed class ApiIntegrationTests : IDisposable
     }
 
     [Fact]
-    public async Task Sync_ReplacesAllEvents()
+    public async Task Sync_AppendsEvents_ExistingEventsUntouched()
     {
         // До: 1 мероприятие (создано при входе).
-        Assert.Single(await GetAsync<List<EventDto>>(_client, "/api/events"));
+        var before = await GetAsync<List<EventDto>>(_client, "/api/events");
+        Assert.Single(before);
+        var originalId = before[0].Id;
 
         var r = await _client.PostAsJsonAsync("/api/sync", new
         {
@@ -398,19 +403,65 @@ public sealed class ApiIntegrationTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, r.StatusCode);
 
         var list = await GetAsync<List<EventDto>>(_client, "/api/events");
-        Assert.Equal(2, list.Count);
-        Assert.Equal("A", list[0].Name);
-        Assert.Equal("B", list[1].Name);
+        Assert.Equal(3, list.Count);
+        Assert.Equal(originalId, list[0].Id);      // старое на месте
+        Assert.Equal("A", list[1].Name);           // снапшот добавлен
+        Assert.Equal("B", list[2].Name);
 
-        // Повторная синхронизация с одним мероприпием — старые удаляются.
+        // Повторная синхронизация — ещё одно мероприятие добавляется,
+        // старые (включая «A» и «B») не удаляются.
         var r2 = await _client.PostAsJsonAsync("/api/sync", new
         {
             events = new[] { new { name = "C", participants = Array.Empty<object>() } },
         });
         Assert.Equal(HttpStatusCode.OK, r2.StatusCode);
         var list2 = await GetAsync<List<EventDto>>(_client, "/api/events");
-        Assert.Single(list2);
-        Assert.Equal("C", list2[0].Name);
+        Assert.Equal(4, list2.Count);
+        Assert.Contains(list2, e => e.Id == originalId);
+        Assert.Contains(list2, e => e.Name == "A");
+        Assert.Contains(list2, e => e.Name == "B");
+        Assert.Equal("C", list2[3].Name);
+    }
+
+    [Fact]
+    public async Task Sync_EmptySnapshot_Returns400AndDbUntouched()
+    {
+        var before = await GetAsync<List<EventDto>>(_client, "/api/events");
+        Assert.Single(before);
+
+        var r = await _client.PostAsJsonAsync("/api/sync", new { events = Array.Empty<object>() });
+        Assert.Equal(HttpStatusCode.BadRequest, r.StatusCode);
+
+        // База не изменилась.
+        var after = await GetAsync<List<EventDto>>(_client, "/api/events");
+        Assert.Equal(before.Count, after.Count);
+        Assert.Equal(before[0].Id, after[0].Id);
+    }
+
+    [Fact]
+    public async Task Sync_TotalLimitExceeded_Returns400AndDbUntouched()
+    {
+        // Доводим профиль до лимита (50 мероприятий).
+        for (var i = 0; i < 49; i++)
+        {
+            var created = await _client.PostAsJsonAsync("/api/events", new { name = $"Заполнитель {i}" });
+            Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        }
+        var before = await GetAsync<List<EventDto>>(_client, "/api/events");
+        Assert.Equal(Payflow.Api.Services.EventService.MaxEvents, before.Count);
+
+        var r = await _client.PostAsJsonAsync("/api/sync", new
+        {
+            events = new[]
+            {
+                new { name = "Лишнее", participants = new[] { new { name = "X", paidAmount = 0, noShare = false } } },
+            },
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, r.StatusCode);
+
+        // База не изменилась: лимит учитывает СУММУ существующих и новых.
+        var after = await GetAsync<List<EventDto>>(_client, "/api/events");
+        Assert.Equal(before.Count, after.Count);
     }
 
     [Fact]
