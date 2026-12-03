@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Payflow.Api.Data;
 using Payflow.Api.Models;
 using Payflow.Core;
+using System.Linq;
 
 namespace Payflow.Api.Services;
 
@@ -50,6 +51,17 @@ public sealed class EventService
     /// Мероприятие по id; бросает <see cref="NotFoundException"/> (404), если
     /// его нет или оно принадлежит другому пользователю.
     /// </summary>
+    /// <summary>Может МЕНЯТЬ состав/доли/расходы: владелец или член-редактор. Зритель — нет.</summary>
+    public bool CanEdit(Guid userId, Guid eventId)
+    {
+        if (_db.ExpenseEvents.Any(e => e.Id == eventId && e.OwnerUserId == userId))
+        {
+            return true;
+        }
+
+        return _db.EventMembers.Any(m => m.EventId == eventId && m.UserId == userId && m.Role == "editor");
+    }
+
     public ExpenseEvent GetOwned(Guid userId, Guid eventId)
     {
         var ev = _db.ExpenseEvents.FirstOrDefault(e => e.Id == eventId && e.OwnerUserId == userId);
@@ -261,6 +273,63 @@ public sealed class EventService
         _db.SaveChanges();
         Touch(eventId);
         return p.Id;
+    }
+
+    // Tri-state guard: null = разрешено; (404) = посторонний (существование скрываем);
+    // (403) = участник-зритель (видит страницу, не меняет состав/доли).
+    public (int Code, string Message)? RequireEditAccess(Guid userId, Guid eventId)
+    {
+        var ev = GetOwnedOrMember(userId, eventId);
+        if (ev == null) return (404, "Мероприятие не найдено.");
+        var role = GetEffectiveRole(eventId, ev.OwnerUserId, userId);
+        if (string.Equals(role, "viewer", StringComparison.OrdinalIgnoreCase)) return (403, "Роль зрителя не позволяет менять мероприятие.");
+        return null;
+    }
+
+    public ExpenseEvent? GetOwnedOrMember(Guid userId, Guid eventId)
+    {
+        return _db.ExpenseEvents
+            .FirstOrDefault(e => e.Id == eventId && (e.OwnerUserId == userId || _db.EventMembers.Any(m => m.EventId == eventId && m.UserId == userId)));
+    }
+
+    public string? GetEffectiveRole(Guid eventId, Guid ownerId, Guid userId)
+    {
+        if (ownerId == userId) return "owner";
+        return _db.EventMembers.Where(m => m.EventId == eventId && m.UserId == userId).Select(m => (string?)m.Role).FirstOrDefault();
+    }
+
+    /// <summary>Приглашение в друзья с копией строки участника («из друга — в участники», данные снимка).</summary>
+    public void InviteShare(Guid ownerUserId, Guid eventId, Guid targetUserId, string? role)
+    {
+        var ev = GetOwned(ownerUserId, eventId);
+        var normalized = (role ?? "viewer").ToLowerInvariant() is "editor" ? "editor" : "viewer";
+        if (string.Equals(normalized, "owner", StringComparison.OrdinalIgnoreCase)) normalized = "viewer";
+        if (!_db.Users.Any(u => u.Id == targetUserId)) throw new ValidationException("Пользователь не найден.");
+        if (targetUserId == ev.OwnerUserId) throw new ValidationException("Владелец мероприятия уже имеет роль owner.");
+        if (_db.EventMembers.Any(m => m.EventId == eventId && m.UserId == targetUserId)) return;
+        _db.EventMembers.Add(new EventMember { EventId = eventId, UserId = targetUserId, Role = normalized, JoinedAtUtc = DateTime.UtcNow });
+        _db.SaveChanges();
+    }
+
+    /// <summary>Принять приглашение в мероприятие (вступление по токену инвайта).</summary>
+    public void AcceptShare(Guid targetUserId, Guid eventId)
+    {
+        if (_db.EventMembers.Any(m => m.EventId == eventId && m.UserId == targetUserId)) return;
+        _db.EventMembers.Add(new EventMember { EventId = eventId, UserId = targetUserId, Role = "participant", JoinedAtUtc = DateTime.UtcNow });
+        _db.SaveChanges();
+    }
+
+    /// <summary>Отозвать своё вступление (покинуть мероприятие).</summary>
+    public void RemoveShare(Guid userId, Guid eventId)
+    {
+        var row = _db.EventMembers.FirstOrDefault(m => m.EventId == eventId && m.UserId == userId);
+        if (row is not null) { _db.EventMembers.Remove(row); _db.SaveChanges(); }
+    }
+
+    /// <summary>Моя роль (owner/editor/viewer/null).</summary>
+    public string? MySharingRole(Guid userId, Guid eventId)
+    {
+        return MemberRoleOrNull(userId, eventId);
     }
 
     /// <summary>Отметка «изменено» (вызывается при смене участников/настроек).</summary>

@@ -28,6 +28,10 @@ public sealed record EventMemberDto(
     bool IsOwner,
     DateTime JoinedAtUtc);
 
+public sealed record ShareEventPayload(string? Email, string? Role);
+
+public sealed record UserLookup(Guid Id, string DisplayName);
+
 public sealed record AddEventMemberPayload
 {
     public Guid? UserId { get; init; }

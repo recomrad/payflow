@@ -192,6 +192,8 @@ public static class PayflowEndpoints
         // roles: числовой ID существующего пользователя; owner-роль и self-demote защищены сервисом.
         g.MapPost("/events/{id:guid}/members", (IAppScope scope, Guid id, EventService svc, AddEventMemberPayload? payload) =>
         {
+            var deny = svc.RequireEditAccess(scope.User.Id, id);
+            if (deny.HasValue) return Results.Json(new { message = deny.Value.Message }, statusCode: deny.Value.Code);
             var target = payload?.UserId;
             if (target is null || target == Guid.Empty)
             {
@@ -255,11 +257,38 @@ public static class PayflowEndpoints
             return Results.NoContent();
         });
 
+        // Пригласить по email/логину: { email, role: viewer|editor } (владелец/редактор).
+        g.MapPost("/events/{id:guid}/share", (IAppScope scope, Guid id, EventService svc, UserService users, ShareEventPayload? payload) =>
+        {
+            var deny = svc.RequireEditAccess(scope.User.Id, id);
+            if (deny.HasValue) return Results.Json(new { message = deny.Value.Message }, statusCode: deny.Value.Code);
+            var target = users.GetByEmailOrDisplay(payload?.Email ?? string.Empty);
+            if (target is null) return Results.NotFound(new { message = "Пользователь не найден." });
+            try { svc.InviteShare(scope.User.Id, id, target.Id, payload?.Role); }
+            catch (ValidationException ex) { return Results.BadRequest(new { message = ex.Message }); }
+            return Results.Ok(new { role = payload?.Role ?? "viewer" });
+        });
+
+        // Принять приглашение (вступить в мероприятие по факту наличия строки роли).
+        g.MapPost("/events/{id:guid}/share/accept", (IAppScope scope, Guid id, EventService svc) =>
+        {
+            try { svc.AcceptShare(scope.User.Id, id); return Results.Ok(new { joined = true }); }
+            catch (ValidationException ex) { return Results.BadRequest(new { message = ex.Message }); }
+        });
+
+        // Покинуть мероприятие (отозвать своё вступление; владелец не может — он владелец).
+        g.MapDelete("/events/{id:guid}/share/me", (IAppScope scope, Guid id, EventService svc) =>
+        {
+            svc.RemoveShare(scope.User.Id, id);
+            return Results.NoContent();
+        });
+
         // ---------- Участники мероприятия (только вошедшие) ----------
 
         g.MapGet("/events/{eventId:guid}/participants", (IAppScope scope, Guid eventId, EventService events, ParticipantService svc) =>
         {
-            var ev = events.GetOwned(scope.User.Id, eventId);
+            var ev = events.GetOwnedOrMember(scope.User.Id, eventId);
+            if (ev is null) return Results.NotFound(new { message = "Мероприятие не найдено." });
             var list = svc.List(eventId);
             return Results.Ok(new
             {
@@ -274,7 +303,13 @@ public static class PayflowEndpoints
 
         g.MapPost("/events/{eventId:guid}/participants", (IAppScope scope, Guid eventId, EventService events, ParticipantService svc, CreateParticipantPayload payload) =>
         {
-            events.GetOwned(scope.User.Id, eventId);
+        {
+            var deny = events.RequireEditAccess(scope.User.Id, eventId);
+            if (deny.HasValue)
+            {
+                return Results.Json(new { message = deny.Value.Message }, statusCode: deny.Value.Code);
+            }
+        }
             var p = svc.Create(eventId, payload);
             return Results.Created($"/api/events/{eventId}/participants/{p.Id}",
                 new ParticipantDto(p.Id, p.Name, p.PaidAmount, p.NoShare, p.Position));
@@ -282,14 +317,26 @@ public static class PayflowEndpoints
 
         g.MapPatch("/events/{eventId:guid}/participants/{id:guid}", (IAppScope scope, Guid eventId, Guid id, EventService events, ParticipantService svc, UpdateParticipantPayload payload) =>
         {
-            events.GetOwned(scope.User.Id, eventId);
+        {
+            var deny = events.RequireEditAccess(scope.User.Id, eventId);
+            if (deny.HasValue)
+            {
+                return Results.Json(new { message = deny.Value.Message }, statusCode: deny.Value.Code);
+            }
+        }
             var p = svc.Update(eventId, id, payload);
             return Results.Ok(new ParticipantDto(p.Id, p.Name, p.PaidAmount, p.NoShare, p.Position));
         });
 
         g.MapDelete("/events/{eventId:guid}/participants/{id:guid}", (IAppScope scope, Guid eventId, Guid id, EventService events, ParticipantService svc) =>
         {
-            events.GetOwned(scope.User.Id, eventId);
+        {
+            var deny = events.RequireEditAccess(scope.User.Id, eventId);
+            if (deny.HasValue)
+            {
+                return Results.Json(new { message = deny.Value.Message }, statusCode: deny.Value.Code);
+            }
+        }
             svc.Delete(eventId, id);
             return Results.NoContent();
         });

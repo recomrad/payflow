@@ -948,6 +948,11 @@ $("#friends-close").addEventListener("click", function () {
     if (window.PayflowFriends) window.PayflowFriends.close();
 });
 // живой счётчик друзей в шапке (фаза 2+)
+window.pfCurrentEventId = function () {
+    var m = /\/event\/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})/.exec(location.pathname);
+    return m ? m[1] : null;
+};
+
 window.renderFriendsCount = function (n) {
     var c = $("#friends-count") || $("#friends-panel-count");
     if (c) c.textContent = (n || 0) + "/200";

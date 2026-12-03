@@ -1,6 +1,7 @@
 // ==== Payflow — экран «Друзья» (фаза 2+). Зависит от app.js: $, api(),
-// currentUserId, renderFriendsCount (если объявлена). Самодостаточный: панель,
-// поиск пользователей, запросы, принятие/отклонение/удаление, лимит 200.
+// currentUserId, renderFriendsCount (если объявлена).
+// Самодостаточный: панель, поиск пользователей, запросы, принятие/отклонение/удаление,
+// «+участник» (из друга в участники мероприятия), лимит 200.
 // Подключается ПОСЛЕ app.js только вошедшим (data-auth) — см. index.html.
 
 (function () {
@@ -11,19 +12,13 @@
 
     function el(id) { return document.getElementById(id); }
 
-    function fmtDate(iso) {
-        if (!iso) return "";
-        var d = new Date(iso);
-        return d.toLocaleDateString("ru-RU", { day: "2-digit", month: "short" });
-    }
-
     function escapeHtml(s) {
         return String(s ?? "").replace(/[&<>"']/g, function (c) {
             return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
         });
     }
 
-    // ---------- Поиск пользователей (только друзья + члены своих мероприятий) ----------
+    // ---------- Поиск пользователей (все зарегистрированные; друзья первыми) ----------
 
     function searchUsers(q, cb) {
         if (!q || !q.trim()) { cb([]); return; }
@@ -32,13 +27,20 @@
         });
     }
 
+    function friendIdsOf(data) {
+        var set = {};
+        (data.friends || []).forEach(function (f) { if (f && f.userId) set[f.userId] = true; });
+        return set;
+    }
+
     function renderSearchResults(list) {
         var box = el("pfFriendSearchResults");
         if (!box) return;
-        if (!list || !list.length) { box.innerHTML = '<div class="pf-empty">Никого не найдено — только друзья и члены ваших мероприятий.</div>'; return; }
+        if (!list || !list.length) { box.innerHTML = '<div class="pf-empty">Никого не найдено — все зарегистрированные пользователи, друзья выше в панели.</div>'; return; }
         box.innerHTML = list.map(function (u) {
-            return '<div class="pf-friend-row"><span class="pf-friend-name">' + escapeHtml(u.displayName || u.userId) + '</span>' +
-                '<button class="pf-btn pf-btn-small" data-action="request" data-id="' + u.userId + '">Запрос</button></div>';
+            return '<div class="pf-friend-row" data-user-id="' + escapeHtml(u.userId) + '"><span class="pf-friend-name">' +
+                escapeHtml(u.displayName || u.userId) + '</span>' +
+                '<button class="pf-btn pf-btn-small" data-action="request" data-id="' + escapeHtml(u.userId) + '">Запрос</button></div>';
         }).join("");
     }
 
@@ -52,30 +54,60 @@
         });
     }
 
+    // ---------- Мероприятия владельца (кэш для «+участник») ----------
+
+    function loadOwnEventsOnce(cb) {
+        if (!window.__pfOwnEventsLoaded) {
+            window.__pfOwnEventsLoaded = true;
+            api("/api/events", function (ok, evData) {
+                var items = (ok && evData && Array.isArray(evData.items)) ? evData.items : (Array.isArray(evData) ? evData : []);
+                window.__pfOwnEvents = items;
+                if (cb) cb(items);
+            });
+        } else { if (cb) cb(window.__pfOwnEvents || []); }
+    }
+
+    function currentEventId() {
+        return (typeof window.pfCurrentEventId === "function") ? window.pfCurrentEventId() : null;
+    }
+
     // ---------- Списки ----------
 
     function loadAll(cb) {
-        api("/api/friends", function (ok, data) {
-            cb(ok ? data : { friends: [], incoming: [], outgoing: [] });
+        loadOwnEventsOnce(function () {
+            api("/api/friends", function (ok, data) {
+                cb(ok ? data : { friends: [], incoming: [], outgoing: [] });
+            });
         });
+    }
+
+    function friendPickerHtml(userId) {
+        return '<select class="pf-ev-select"><option value="">— мероприятие —</option></select>' +
+            '<button class="pf-btn pf-btn-small" data-action="add-ev" data-id="' + escapeHtml(userId) + '">+участник</button>';
     }
 
     function renderLists(data) {
         var friends = el("pfFriendsList"), incoming = el("pfIncomingList"), outgoing = el("pfOutgoingList");
-        if (friends) friends.innerHTML = (data.friends || []).map(function (f) {
-            return '<div class="pf-friend-row"><span class="pf-friend-name">' + escapeHtml(f.displayName || f.userId) + '</span>' +
-                '<button class="pf-btn pf-btn-small pf-btn-danger" data-action="remove" data-id="' + f.userId + '">Удалить</button></div>';
-        }).join("") || '<div class="pf-empty">Пока нет друзей.</div>';
+        if (friends) {
+            var ids = friendIdsOf(data);
+            friends.innerHTML = (data.friends || []).map(function (f) {
+                return '<div class="pf-friend-row" data-fid="' + escapeHtml(f.userId) + '"><span class="pf-friend-name">' +
+                    escapeHtml(f.displayName || f.userId) + '</span>' +
+                    friendPickerHtml(f.userId) +
+                    '<button class="pf-btn pf-btn-small pf-btn-danger" data-action="remove" data-id="' + escapeHtml(f.userId) + '">Удалить</button></div>';
+            }).join("") || '<div class="pf-empty">Пока нет друзей. Ищите по имени или email — друзья первыми в результатах.</div>';
+        }
         if (incoming) incoming.innerHTML = (data.incoming || []).map(function (r) {
             return '<div class="pf-friend-row"><span class="pf-friend-name">' + escapeHtml(r.displayName || r.fromUserId) + '</span>' +
-                '<button class="pf-btn pf-btn-small" data-action="accept" data-id="' + r.fromUserId + '">Принять</button>' +
-                '<button class="pf-btn pf-btn-small pf-btn-ghost" data-action="decline" data-id="' + r.fromUserId + '">Отклонить</button></div>';
+                '<button class="pf-btn pf-btn-small" data-action="accept" data-id="' + escapeHtml(r.fromUserId) + '">Принять</button>' +
+                '<button class="pf-btn pf-btn-small pf-btn-ghost" data-action="decline" data-id="' + escapeHtml(r.fromUserId) + '">Отклонить</button></div>';
         }).join("") || '<div class="pf-empty">Нет входящих запросов.</div>';
         if (outgoing) outgoing.innerHTML = (data.outgoing || []).map(function (r) {
             return '<div class="pf-friend-row"><span class="pf-friend-name">' + escapeHtml(r.displayName || r.toUserId) + '</span>' +
                 '<span class="pf-friend-status">' + (r.status === "pending" ? "ожидает" : r.status) + "</span></div>";
         }).join("") || '<div class="pf-empty">Нет исходящих запросов.</div>';
         updateCount(data);
+        wirePickers();
     }
 
     function updateCount(data) {
@@ -85,7 +117,28 @@
         if (typeof renderFriendsCount === "function") renderFriendsCount(n);
     }
 
-    // ---------- Действия ----------
+    function wirePickers() {
+        var evs = window.__pfOwnEvents || [];
+        var cur = currentEventId();
+        document.querySelectorAll(".pf-ev-select").forEach(function (sel) {
+            sel.innerHTML = '<option value="">— мероприятие —</option>';
+            evs.forEach(function (e) { if (e && e.id) { sel.add(new Option(e.name || "Мероприятие", e.id)); } });
+            if (cur) { var hit = Array.prototype.slice.call(sel.options).some(function (o) { return o.value === cur; }); if (hit) sel.value = cur; }
+        });
+    }
+
+    function addEvParticipant(userId) {
+        var row = document.querySelector('.pf-friend-row[data-fid="' + userId + '"]');
+        var sel = row ? row.querySelector(".pf-ev-select") : null;
+        var evId = sel ? sel.value : "";
+        if (!evId) { toast("Сначала выберите мероприятие в списке рядом с другом", true); return; }
+        api("/api/events/" + evId + "/participants/from-user", function (ok, body) {
+            if (ok) { toast((body && body.name ? body.name : "Друг") + " добавлен участником мероприятия"); }
+            else { toast("Не удалось: " + (body && body.message ? body.message : "нет прав"), true); }
+        }, "POST", JSON.stringify({ userId: userId }));
+    }
+
+    // ---------- Действия (делегирование) ----------
 
     function actionHandler(e) {
         var btn = e.target.closest("[data-action]");
@@ -98,14 +151,12 @@
                 if (ok) { btn.textContent = "Отправлен"; btn.disabled = true; loadAll(renderLists); }
             });
         } else if (action === "accept" || action === "decline") {
-            api("/api/friends/" + target + "/" + action, { method: "POST" }, function (ok) {
-                if (ok) loadAll(renderLists);
-            });
+            api("/api/friends/" + target + "/" + action, { method: "POST" }, function (ok) { if (ok) loadAll(renderLists); });
+        } else if (action === "add-ev") {
+            addEvParticipant(target);
         } else if (action === "remove") {
             if (!window.confirm("Удалить дружбу?")) return;
-            api("/api/friends/" + target, { method: "DELETE" }, function (ok) {
-                if (ok) loadAll(renderLists);
-            });
+            api("/api/friends/" + target, { method: "DELETE" }, function (ok) { if (ok) loadAll(renderLists); });
         }
     }
 

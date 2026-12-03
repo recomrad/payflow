@@ -71,6 +71,23 @@ public sealed class UserService
             .FirstOrDefaultAsync();
     }
 
+    /// <summary>Найти пользователя по subject/provider «yandex» (login_subject) или отображаемому имени/id; null если не найден.</summary>
+    public UserLookup? GetByEmailOrDisplay(string query)
+    {
+        var q = (query ?? string.Empty).Trim();
+        if (q.Length == 0) return null;
+        var byName = _db.Users.Where(u => u.DisplayName.ToLowerInvariant() == q.ToLowerInvariant() || u.Id.ToString() == q)
+            .Select(u => new UserLookup(u.Id, u.DisplayName)).FirstOrDefault();
+        if (byName is not null) return byName;
+        var login = _db.ExternalLogins.Where(l => l.ProviderUserId == q).FirstOrDefault();
+        if (login is not null)
+        {
+            var owner = _db.Users.Find(login.UserId);
+            if (owner is not null) return new UserLookup(owner.Id, owner.DisplayName);
+        }
+        return null;
+    }
+
 public async Task<string> SetDisplayNameAsync(Guid userId, string? desired)
     {
         var name = (desired ?? string.Empty).Trim();
