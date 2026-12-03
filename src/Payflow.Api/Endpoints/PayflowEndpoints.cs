@@ -162,6 +162,85 @@ public static class PayflowEndpoints
         g.MapPatch("/events/{id:guid}", (IAppScope scope, Guid id, EventService svc, RenameEventPayload? payload) =>
             Results.Ok(svc.Rename(scope.User.Id, id, payload?.Name)));
 
+        // Список членов мероприятия (шаринг): владелец + назначенные роли; 404 несуществующее,
+        // 403 не владелец/не член. Видят владелец и любой член (роли возвращаются для решения UI).
+        g.MapGet("/events/{id:guid}/members", (IAppScope scope, Guid id, EventService svc) =>
+        {
+            try
+            {
+                if (!svc.ExistsForUser(scope.User.Id, id))
+                {
+                    return Results.NotFound(new { message = "Мероприятие не найдено." });
+                }
+
+                return Results.Ok(svc.ListMembers(scope.User.Id, id));
+            }
+            catch (Exception ex)
+            {
+                return Results.Problem(ex.Message);
+            }
+        });
+
+        // Выдать/сменить роль члена (только владелец): { userId, role: viewer|editor }.
+        // roles: числовой ID существующего пользователя; owner-роль и self-demote защищены сервисом.
+        g.MapPost("/events/{id:guid}/members", (IAppScope scope, Guid id, EventService svc, AddEventMemberPayload? payload) =>
+        {
+            var target = payload?.UserId;
+            if (target is null || target == Guid.Empty)
+            {
+                return Results.BadRequest(new { message = "userId обязателен." });
+            }
+
+            try
+            {
+                var role = svc.AddOrUpdateMember(scope.User.Id, id, target.Value, payload?.Role);
+                return Results.Ok(new { role });
+            }
+            catch (ValidationException ex)
+            {
+                return Results.BadRequest(new { message = ex.Message });
+            }
+        });
+
+        // Отозвать доступ члена (только владелец; sole-owner себя не снять).
+        g.MapDelete("/events/{id:guid}/members/{userId:guid}", (IAppScope scope, Guid id, Guid userId, EventService svc) =>
+        {
+            if (!svc.ExistsForUser(scope.User.Id, id))
+            {
+                return Results.NotFound(new { message = "Мероприятие не найдено." });
+            }
+
+            try
+            {
+                svc.RemoveMember(scope.User.Id, id, userId);
+                return Results.NoContent();
+            }
+            catch (ValidationException ex)
+            {
+                return Results.BadRequest(new { message = ex.Message });
+            }
+        });
+
+        // Добавить друга (или пользователя с доступом) участником: снимок UserId + роль по умолчанию.
+        g.MapPost("/events/{id:guid}/participants/from-user", (IAppScope scope, Guid id, EventService svc, ParticipantFromUserPayload? payload) =>
+        {
+            var target = payload?.UserId;
+            if (target is null || target == Guid.Empty)
+            {
+                return Results.BadRequest(new { message = "userId обязателен." });
+            }
+
+            try
+            {
+                var pid = svc.AddParticipantFromUser(scope.User.Id, id, target.Value);
+                return Results.Created($"/api/events/{id}/participants/{pid}", pid);
+            }
+            catch (ValidationException ex)
+            {
+                return Results.BadRequest(new { message = ex.Message });
+            }
+        });
+
         // Удаление мероприятия вместе с его участниками и настройками.
         g.MapDelete("/events/{id:guid}", (IAppScope scope, Guid id, EventService svc) =>
         {
@@ -181,7 +260,7 @@ public static class PayflowEndpoints
                 count = list.Count,
                 maxParticipants = ParticipantInput.MaxParticipants,
                 participants = list
-                    .Select(p => new ParticipantDto(p.Id, p.Name, p.PaidAmount, p.NoShare, p.Position))
+                    .Select(p => new { id = p.Id, name = p.Name, paidAmount = p.PaidAmount, noShare = p.NoShare, position = p.Position, role = p.Role, userId = p.UserId })
                     .ToList(),
             });
         });

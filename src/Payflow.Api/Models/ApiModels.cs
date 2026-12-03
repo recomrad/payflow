@@ -20,6 +20,25 @@ public sealed record EventDto(
     int ParticipantCount);
 
 /// <summary>Создание мероприятия. Пустое название — стандартное «Мероприятие».</summary>
+/// <summary>Член мероприятия (доступ шаринга): роль, владелец, время вступления.</summary>
+public sealed record EventMemberDto(
+    Guid UserId,
+    string DisplayName,
+    string Role,
+    bool IsOwner,
+    DateTime JoinedAtUtc);
+
+public sealed record AddEventMemberPayload
+{
+    public Guid? UserId { get; init; }
+    public string? Role { get; init; }
+}
+
+public sealed record ParticipantFromUserPayload
+{
+    public Guid? UserId { get; init; }
+}
+
 public sealed record CreateEventPayload
 {
     public string? Name { get; init; }

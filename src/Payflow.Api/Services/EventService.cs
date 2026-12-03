@@ -32,8 +32,9 @@ public sealed class EventService
     /// <summary>Мероприятия владельца в порядке создания, со счётчиком участников.</summary>
     public IReadOnlyList<EventDto> List(Guid userId)
     {
+        var memberIds = _db.EventMembers.Where(m => m.UserId == userId).Select(m => m.EventId).ToList();
         return _db.ExpenseEvents.AsNoTracking()
-            .Where(e => e.OwnerUserId == userId)
+            .Where(e => e.OwnerUserId == userId || memberIds.Contains(e.Id))
             .OrderBy(e => e.CreatedAtUtc)
             .ThenBy(e => e.Name)
             .Select(e => new EventDto(
@@ -108,6 +109,158 @@ public sealed class EventService
         var ev = GetOwned(userId, eventId);
         _db.ExpenseEvents.Remove(ev);
         _db.SaveChanges();
+    }
+
+    // ---------- Шаринг (фаза 4): члены мероприятия ----------
+
+    /// <summary>Роль пользователя в мероприятии, если он владелец или член; иначе null.</summary>
+    public string? MemberRoleOrNull(Guid userId, Guid eventId)
+    {
+        if (_db.ExpenseEvents.Any(e => e.Id == eventId && e.OwnerUserId == userId))
+        {
+            return "owner";
+        }
+
+        return _db.EventMembers
+            .Where(m => m.EventId == eventId && m.UserId == userId)
+            .Select(m => (string?)m.Role)
+            .FirstOrDefault();
+    }
+
+    /// <summary>Мероприятие доступно пользователю (владелец или член).</summary>
+    public bool ExistsForUser(Guid userId, Guid eventId)
+    {
+        return _db.ExpenseEvents.Any(e => e.Id == eventId && e.OwnerUserId == userId) ||
+               _db.EventMembers.Any(m => m.EventId == eventId && m.UserId == userId);
+    }
+
+    /// <summary>Список членов (владелец первым, затем по роли/вступлению).</summary>
+    public IReadOnlyList<EventMemberDto> ListMembers(Guid userId, Guid eventId)
+    {
+        if (!ExistsForUser(userId, eventId))
+        {
+            throw new ValidationException("Мероприятие не найдено.");
+        }
+
+        var evInfo = _db.ExpenseEvents.Where(e => e.Id == eventId)
+            .Select(e => new { e.OwnerUserId, e.CreatedAtUtc })
+            .First();
+        var ownerId = evInfo.OwnerUserId;
+        var rows = _db.EventMembers
+            .Where(m => m.EventId == eventId)
+            .OrderBy(m => m.Role == "owner" ? 0 : m.Role == "editor" ? 1 : 2)
+            .ThenBy(m => m.JoinedAtUtc)
+            .ToList();
+        var names = _db.Users
+            .Where(u => rows.Select(m => m.UserId).Contains(u.Id))
+            .ToDictionary(u => u.Id, u => u.DisplayName);
+        var ownerName = _db.Users.Where(u => u.Id == ownerId).Select(u => u.DisplayName).FirstOrDefault();
+        var list = new List<EventMemberDto>();
+        list.Add(new EventMemberDto(ownerId, ownerName ?? "Пользователь", "owner", true, evInfo.CreatedAtUtc));
+        foreach (var m in rows.Where(m => m.UserId != ownerId))
+        {
+            list.Add(new EventMemberDto(m.UserId, names.TryGetValue(m.UserId, out var n) ? n : "Пользователь", m.Role, false, m.JoinedAtUtc));
+        }
+        return list;
+    }
+
+    /// <summary>
+    /// Добавить/сменить роль члена (только владелец; owner-роль чужим не выдаётся,
+    /// sole-owner не снимается). Возвращает итоговую роль.
+    /// </summary>
+    public string AddOrUpdateMember(Guid ownerUserId, Guid eventId, Guid targetUserId, string? role)
+    {
+        var ev = GetOwned(ownerUserId, eventId);
+        var normalized = (role ?? "viewer").ToLowerInvariant() is "editor" ? "editor" : "viewer";
+        var target = _db.Users.Find(targetUserId);
+        if (target is null)
+        {
+            throw new ValidationException("Пользователь не найден.");
+        }
+
+        if (targetUserId == ev.OwnerUserId)
+        {
+            throw new ValidationException("Владелец мероприятия уже имеет роль owner.");
+        }
+
+        var existing = _db.EventMembers.FirstOrDefault(m => m.EventId == eventId && m.UserId == targetUserId);
+        if (existing is not null)
+        {
+            existing.Role = normalized;
+        }
+        else
+        {
+            _db.EventMembers.Add(new EventMember { EventId = eventId, UserId = targetUserId, Role = normalized, JoinedAtUtc = DateTime.UtcNow });
+        }
+
+        _db.SaveChanges();
+        return normalized;
+    }
+
+    /// <summary>Отозвать доступ (только владелец; sole-owner себя снять нельзя).</summary>
+    public void RemoveMember(Guid ownerUserId, Guid eventId, Guid targetUserId)
+    {
+        var ev = GetOwned(ownerUserId, eventId);
+        if (targetUserId == ev.OwnerUserId)
+        {
+            var otherOwners = _db.EventMembers.Count(m => m.EventId == eventId && m.Role == "owner" && m.UserId != targetUserId);
+            if (otherOwners == 0)
+            {
+                throw new ValidationException("Нельзя отозвать единственного владельца мероприятия.");
+            }
+        }
+
+        var row = _db.EventMembers.FirstOrDefault(m => m.EventId == eventId && m.UserId == targetUserId);
+        if (row is not null)
+        {
+            _db.EventMembers.Remove(row);
+            _db.SaveChanges();
+        }
+    }
+
+    /// <summary>
+    /// Добавить друга (или уже имеющего доступ пользователя) участником мероприятия:
+    /// строка EventParticipants со снимком UserId и ролью по умолчанию мероприятия.
+    /// </summary>
+    public Guid AddParticipantFromUser(Guid ownerUserId, Guid eventId, Guid targetUserId)
+    {
+        var ev = GetOwned(ownerUserId, eventId);
+        var target = _db.Users.Find(targetUserId);
+        if (target is null)
+        {
+            throw new ValidationException("Пользователь не найден.");
+        }
+
+        var hasAccess = _db.Friends.Any(f => (f.UserId == ownerUserId && f.FriendUserId == targetUserId) ||
+                                             (f.UserId == targetUserId && f.FriendUserId == ownerUserId)) ||
+                        _db.EventMembers.Any(m => m.EventId == eventId && m.UserId == targetUserId);
+        if (!hasAccess)
+        {
+            throw new ValidationException("Добавлять участниками можно только друзей или пользователей с доступом к мероприятию.");
+        }
+
+        if (_db.EventParticipants.Any(p => p.EventId == eventId && p.UserId == targetUserId))
+        {
+            var existingId = _db.EventParticipants.Where(p => p.EventId == eventId && p.UserId == targetUserId).Select(p => p.Id).First();
+            return existingId;
+        }
+
+        var role = (ev.DefaultParticipantRole ?? "participant").ToLowerInvariant() is "viewer" ? "viewer" : "participant";
+        var maxPosition = _db.EventParticipants.Where(p => p.EventId == eventId).Max(p => (int?)p.Position) ?? -1;
+        var p = new EventParticipant
+        {
+            Name = target.DisplayName.Trim().Length >= 1 ? target.DisplayName : "Пользователь",
+            PaidAmount = 0,
+            NoShare = false,
+            Role = role,
+            UserId = targetUserId,
+            Position = maxPosition + 1,
+            EventId = eventId,
+        };
+        _db.EventParticipants.Add(p);
+        _db.SaveChanges();
+        Touch(eventId);
+        return p.Id;
     }
 
     /// <summary>Отметка «изменено» (вызывается при смене участников/настроек).</summary>

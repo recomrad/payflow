@@ -52,6 +52,9 @@ public sealed class FakeYandexIdentityProvider : IIdentityProvider
         {
             "CODE_IVAN" => Task.FromResult(new ProviderIdentity("1000034426", "Иван Иванов", "ivan@example.com")),
             "CODE_PETROV" => Task.FromResult(new ProviderIdentity("2000000001", "Петро Петинов", "petrov@example.com")),
+            "CODE_USER_A" => Task.FromResult(new ProviderIdentity("4000001001", "Тест А", "testa@example.com")),
+            "CODE_USER_B" => Task.FromResult(new ProviderIdentity("4000001002", "Тест Б", "testb@example.com")),
+            "CODE_USER_C" => Task.FromResult(new ProviderIdentity("4000001003", "Тест В", "testc@example.com")),
             _ => Task.FromException<ProviderIdentity>(
                 new ValidationException("Яндекс ID отклонил код авторизации (тестовый invalid_grant).")),
         };
