@@ -190,3 +190,60 @@
         window.PayflowFriends.init();
     }
 })();
+
+// ---- Приглашения в мероприятия (фаза 5 pending) — самодостаточный блок поверх панели «Друзья» ----
+(function () {
+    "use strict";
+    function el(id) { return document.getElementById(id); }
+    function esc(s) { return String(s || "").replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+    function toast(msg, err) { if (window.toast) window.toast(msg, err); }
+    function loadInvites() {
+        var panel = el("pfFriendsPanel");
+        if (!panel) return;
+        window.api("/api/events/mine/pending", function (ok, inv) {
+            var items = [];
+            if (ok && inv) { if (Array.isArray(inv)) items = inv; else if (inv.items) items = inv.items; }
+            if (!items || !items.length) { var oldBox = el("pfInvitesList"); if (oldBox) oldBox.remove(); return; }
+            var box = el("pfInvitesList");
+            if (!box) {
+                box = document.createElement("div");
+                box.id = "pfInvitesList";
+                box.className = "pf-panel pf-invites";
+                var h = document.createElement("div"); h.className = "pf-panel-title"; h.textContent = "Приглашения в мероприятия";
+                box.appendChild(h);
+                var body = document.createElement("div"); body.className = "pf-invites-body"; body.id = "pfInvitesBody";
+                box.appendChild(body);
+                panel.appendChild(box);
+            }
+            var body = el("pfInvitesBody");
+            body.innerHTML = (items || []).map(function (i) {
+                var id = i && i.id ? i.id : "";
+                return '<div class="pf-invite-row" data-event-id="' + esc(id) + '">' +
+                    '<span class="pf-invite-name">' + (i && i.name ? esc(i.name) : "Мероприятие") + '</span>' +
+                    '<span class="pf-invite-role">' + (i && i.role ? esc(i.role) : "") + '</span>' +
+                    '<button class="pf-btn pf-btn-small" data-action="invite-accept" data-event-id="' + esc(id) + '">Принять</button>' +
+                    '<button class="pf-btn pf-btn-small pf-btn-ghost" data-action="invite-decline" data-event-id="' + esc(id) + '">Отклонить</button></div>';
+            }).join("") || '<div class="pf-empty">Нет приглашений в мероприятия.</div>';
+        });
+    }
+    function inviteAction(action, eventId) {
+        if (!eventId) { toast("Приглашение без события", true); return; }
+        window.api("/api/events/" + eventId + "/share/" + action, { method: "POST" }, function (ok, body) {
+            if (ok) { toast(action === "accept" ? "Приглашение принято" : "Приглашение отклонено"); loadInvites(); window.PayflowFriends && window.PayflowFriends.open && window.PayflowFriends.open(); }
+            else { toast("Не удалось: " + (body && body.message ? body.message : "ошибка"), true); }
+        });
+    }
+    document.addEventListener("click", function (e) {
+        var btn = e.target && e.target.closest ? e.target.closest("[data-action]") : null;
+        if (!btn) return;
+        var action = btn.getAttribute("data-action");
+        if (action === "invite-accept" || action === "invite-decline") {
+            inviteAction(action, btn.getAttribute("data-event-id"));
+        }
+    });
+    function init() {
+        loadInvites();
+        setInterval(loadInvites, 30000);
+    }
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init); else init();
+})();
