@@ -26,7 +26,8 @@ public sealed record EventMemberDto(
     string DisplayName,
     string Role,
     bool IsOwner,
-    DateTime JoinedAtUtc);
+    DateTime JoinedAtUtc,
+    bool Pending = false);
 
 public sealed record ShareEventPayload(string? Email, string? Role);
 

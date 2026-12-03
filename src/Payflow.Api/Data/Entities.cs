@@ -90,8 +90,10 @@ public class EventMember
 {
     public Guid EventId { get; set; }
     public Guid UserId { get; set; }
-    /// <summary>owner | editor | viewer.</summary>
+    /// <summary>owner | editor | viewer | participant.</summary>
     public string Role { get; set; } = "viewer";
+    /// <summary>Строка-приглашение: доступ НЕ выдан, пока target не принял (accept). Владелец/немедленные назначения — false.</summary>
+    public bool Pending { get; set; }
     public DateTime JoinedAtUtc { get; set; } = DateTime.UtcNow;
 
     public ExpenseEvent Event { get; set; } = null!;

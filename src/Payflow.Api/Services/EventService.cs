@@ -33,7 +33,7 @@ public sealed class EventService
     /// <summary>Мероприятия владельца в порядке создания, со счётчиком участников.</summary>
     public IReadOnlyList<EventDto> List(Guid userId)
     {
-        var memberIds = _db.EventMembers.Where(m => m.UserId == userId).Select(m => m.EventId).ToList();
+        var memberIds = _db.EventMembers.Where(m => m.UserId == userId && !m.Pending).Select(m => m.EventId).ToList();
         return _db.ExpenseEvents.AsNoTracking()
             .Where(e => e.OwnerUserId == userId || memberIds.Contains(e.Id))
             .OrderBy(e => e.CreatedAtUtc)
@@ -143,7 +143,7 @@ public sealed class EventService
     public bool ExistsForUser(Guid userId, Guid eventId)
     {
         return _db.ExpenseEvents.Any(e => e.Id == eventId && e.OwnerUserId == userId) ||
-               _db.EventMembers.Any(m => m.EventId == eventId && m.UserId == userId);
+               _db.EventMembers.Any(m => m.EventId == eventId && m.UserId == userId && !m.Pending);
     }
 
     /// <summary>Список членов (владелец первым, затем по роли/вступлению).</summary>
@@ -158,8 +158,9 @@ public sealed class EventService
             .Select(e => new { e.OwnerUserId, e.CreatedAtUtc })
             .First();
         var ownerId = evInfo.OwnerUserId;
+        var isOwner = evInfo.OwnerUserId == userId;
         var rows = _db.EventMembers
-            .Where(m => m.EventId == eventId)
+            .Where(m => m.EventId == eventId && (isOwner || m.UserId == userId || !m.Pending))
             .OrderBy(m => m.Role == "owner" ? 0 : m.Role == "editor" ? 1 : 2)
             .ThenBy(m => m.JoinedAtUtc)
             .ToList();
@@ -171,7 +172,7 @@ public sealed class EventService
         list.Add(new EventMemberDto(ownerId, ownerName ?? "Пользователь", "owner", true, evInfo.CreatedAtUtc));
         foreach (var m in rows.Where(m => m.UserId != ownerId))
         {
-            list.Add(new EventMemberDto(m.UserId, names.TryGetValue(m.UserId, out var n) ? n : "Пользователь", m.Role, false, m.JoinedAtUtc));
+            list.Add(new EventMemberDto(m.UserId, names.TryGetValue(m.UserId, out var n) ? n : "Пользователь", m.Role, false, m.JoinedAtUtc, m.Pending));
         }
         return list;
     }
@@ -199,10 +200,11 @@ public sealed class EventService
         if (existing is not null)
         {
             existing.Role = normalized;
+            existing.Pending = false;
         }
         else
         {
-            _db.EventMembers.Add(new EventMember { EventId = eventId, UserId = targetUserId, Role = normalized, JoinedAtUtc = DateTime.UtcNow });
+            _db.EventMembers.Add(new EventMember { EventId = eventId, UserId = targetUserId, Role = normalized, JoinedAtUtc = DateTime.UtcNow, Pending = false });
         }
 
         _db.SaveChanges();
@@ -289,7 +291,7 @@ public sealed class EventService
     public ExpenseEvent? GetOwnedOrMember(Guid userId, Guid eventId)
     {
         return _db.ExpenseEvents
-            .FirstOrDefault(e => e.Id == eventId && (e.OwnerUserId == userId || _db.EventMembers.Any(m => m.EventId == eventId && m.UserId == userId)));
+            .FirstOrDefault(e => e.Id == eventId && (e.OwnerUserId == userId || _db.EventMembers.Any(m => m.EventId == eventId && m.UserId == userId && !m.Pending)));
     }
 
     public string? GetEffectiveRole(Guid eventId, Guid ownerId, Guid userId)
@@ -306,24 +308,46 @@ public sealed class EventService
         if (string.Equals(normalized, "owner", StringComparison.OrdinalIgnoreCase)) normalized = "viewer";
         if (!_db.Users.Any(u => u.Id == targetUserId)) throw new ValidationException("Пользователь не найден.");
         if (targetUserId == ev.OwnerUserId) throw new ValidationException("Владелец мероприятия уже имеет роль owner.");
-        if (_db.EventMembers.Any(m => m.EventId == eventId && m.UserId == targetUserId)) return;
-        _db.EventMembers.Add(new EventMember { EventId = eventId, UserId = targetUserId, Role = normalized, JoinedAtUtc = DateTime.UtcNow });
+        var existing = _db.EventMembers.FirstOrDefault(m => m.EventId == eventId && m.UserId == targetUserId);
+        if (existing is not null)
+        {
+            existing.Role = normalized;
+            existing.Pending = true;
+        }
+        else
+        {
+            _db.EventMembers.Add(new EventMember { EventId = eventId, UserId = targetUserId, Role = normalized, JoinedAtUtc = DateTime.UtcNow, Pending = true });
+        }
         _db.SaveChanges();
     }
 
     /// <summary>Принять приглашение в мероприятие (вступление по токену инвайта).</summary>
     public void AcceptShare(Guid targetUserId, Guid eventId)
     {
-        if (_db.EventMembers.Any(m => m.EventId == eventId && m.UserId == targetUserId)) return;
-        _db.EventMembers.Add(new EventMember { EventId = eventId, UserId = targetUserId, Role = "participant", JoinedAtUtc = DateTime.UtcNow });
+        var row = _db.EventMembers.FirstOrDefault(m => m.EventId == eventId && m.UserId == targetUserId);
+        if (row is not null)
+        {
+            if (row.Pending) { row.Pending = false; _db.SaveChanges(); }
+            return;
+        }
+        _db.EventMembers.Add(new EventMember { EventId = eventId, UserId = targetUserId, Role = "participant", JoinedAtUtc = DateTime.UtcNow, Pending = false });
         _db.SaveChanges();
     }
 
-    /// <summary>Отозвать своё вступление (покинуть мероприятие).</summary>
-    public void RemoveShare(Guid userId, Guid eventId)
+    /// <summary>Отозвать своё вступление (покинуть мероприятие); onlyPending=true — только строку-приглашение (decline не выгоняет действующего члена).</summary>
+    public void RemoveShare(Guid userId, Guid eventId, bool onlyPending = false)
     {
-        var row = _db.EventMembers.FirstOrDefault(m => m.EventId == eventId && m.UserId == userId);
+        var row = _db.EventMembers.FirstOrDefault(m => m.EventId == eventId && m.UserId == userId && (!onlyPending || m.Pending));
         if (row is not null) { _db.EventMembers.Remove(row); _db.SaveChanges(); }
+    }
+
+    /// <summary>Ожидающие ПРИНЯТИЯ приглашения текущего пользователя: { eventId, eventName, role }.</summary>
+    public IReadOnlyList<object> ListPendingFor(Guid userId)
+    {
+        return _db.EventMembers
+            .Where(m => m.UserId == userId && m.Pending)
+            .Join(_db.ExpenseEvents, m => m.EventId, e => e.Id, (m, e) => new { e.Id, e.Name, m.Role })
+            .ToList<object>();
     }
 
     /// <summary>Моя роль (owner/editor/viewer/null).</summary>

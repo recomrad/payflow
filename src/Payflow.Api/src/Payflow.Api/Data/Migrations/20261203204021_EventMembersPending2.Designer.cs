@@ -2,17 +2,20 @@
 using System;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using Payflow.Api.Data;
 
 #nullable disable
 
-namespace Payflow.Api.Migrations
+namespace Payflow.Api.src.Payflow.Api.Data.Migrations
 {
     [DbContext(typeof(PayflowDbContext))]
-    partial class PayflowDbContextModelSnapshot : ModelSnapshot
+    [Migration("20261203204021_EventMembersPending2")]
+    partial class EventMembersPending2
     {
-        protected override void BuildModel(ModelBuilder modelBuilder)
+        /// <inheritdoc />
+        protected override void BuildTargetModel(ModelBuilder modelBuilder)
         {
 #pragma warning disable 612, 618
             modelBuilder.HasAnnotation("ProductVersion", "10.0.14");
@@ -46,6 +49,9 @@ namespace Payflow.Api.Migrations
 
                     b.Property<DateTime>("JoinedAtUtc")
                         .HasColumnType("TEXT");
+
+                    b.Property<bool>("Pending")
+                        .HasColumnType("INTEGER");
 
                     b.Property<string>("Role")
                         .IsRequired()

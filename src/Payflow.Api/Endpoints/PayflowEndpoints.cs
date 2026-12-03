@@ -155,6 +155,22 @@ public static class PayflowEndpoints
         // ---------- Мероприятия (только вошедшие) ----------
 
         // Список мероприятий пользователя (в порядке создания).
+        // Страница мероприятия: видит владелец и член (зритель — чтение, без «менять»); посторонний — 404.
+        g.MapGet("/events/{id:guid}", (IAppScope scope, Guid id, EventService svc, SettingsService settings) =>
+        {
+            var ev = svc.GetOwnedOrMember(scope.User.Id, id);
+            if (ev is null) return Results.NotFound(new { message = "Мероприятие не найдено." });
+            var canEdit = svc.CanEdit(scope.User.Id, id);
+            return Results.Ok(new
+            {
+                id = ev.Id,
+                name = ev.Name,
+                canEdit,
+                defaultParticipantRole = ev.DefaultParticipantRole ?? "viewer",
+                updatedAtUtc = ev.UpdatedAtUtc
+            });
+        });
+
         g.MapGet("/events", (IAppScope scope, EventService svc) =>
             Results.Ok(svc.List(scope.User.Id)));
 
@@ -269,11 +285,24 @@ public static class PayflowEndpoints
             return Results.Ok(new { role = payload?.Role ?? "viewer" });
         });
 
+        // Мои ожидающие приглашения (строки EventMembers.Pending для меня): для панели «Друзья → Приглашения».
+        g.MapGet("/events/mine/pending", (IAppScope scope, EventService svc) =>
+        {
+            return Results.Ok(svc.ListPendingFor(scope.User.Id));
+        });
+
         // Принять приглашение (вступить в мероприятие по факту наличия строки роли).
         g.MapPost("/events/{id:guid}/share/accept", (IAppScope scope, Guid id, EventService svc) =>
         {
             try { svc.AcceptShare(scope.User.Id, id); return Results.Ok(new { joined = true }); }
             catch (ValidationException ex) { return Results.BadRequest(new { message = ex.Message }); }
+        });
+
+        // Отклонить приглашение (удалить строку-приглашение; действующего члена не выгоняет).
+        g.MapPost("/events/{id:guid}/share/decline", (IAppScope scope, Guid id, EventService svc) =>
+        {
+            svc.RemoveShare(scope.User.Id, id, onlyPending: true);
+            return Results.Ok(new { declined = true });
         });
 
         // Покинуть мероприятие (отозвать своё вступление; владелец не может — он владелец).

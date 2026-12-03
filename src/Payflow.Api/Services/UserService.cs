@@ -76,7 +76,11 @@ public sealed class UserService
     {
         var q = (query ?? string.Empty).Trim();
         if (q.Length == 0) return null;
-        var byName = _db.Users.Where(u => u.DisplayName.ToLowerInvariant() == q.ToLowerInvariant() || u.Id.ToString() == q)
+        var lower = q.ToLowerInvariant();
+        Guid gid = Guid.Empty;
+        var isGuid = Guid.TryParse(q, out gid);
+        var byName = _db.Users
+            .Where(u => u.DisplayName.ToLower() == lower || (isGuid && u.Id == gid))
             .Select(u => new UserLookup(u.Id, u.DisplayName)).FirstOrDefault();
         if (byName is not null) return byName;
         var login = _db.ExternalLogins.Where(l => l.ProviderUserId == q).FirstOrDefault();
