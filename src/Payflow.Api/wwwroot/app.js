@@ -933,6 +933,12 @@ $("#logout-btn").addEventListener("click", async () => {
 });
 $("#friends-btn").addEventListener("click", function () {
     var panel = $("#friends-panel");
+    // Кнопка «Друзья» — переключатель: закрыть панель можно и крестиком, и повторным нажатием.
+    if (panel && panel.hidden === false) {
+        panel.hidden = true;
+        if (window.PayflowFriends) window.PayflowFriends.close();
+        return;
+    }
     if (panel) panel.hidden = false;
     if (window.PayflowFriends) window.PayflowFriends.open();
 });
