@@ -86,6 +86,9 @@ public sealed record SyncEventPayload
 /// сервер заменяет все мероприятия пользователя этим снапшотом
 /// (смысл — «перенос», а не «добавление»).
 /// </summary>
+/// <summary>Полезная нагрузка переименования (фаза 2 frontend).</summary>
+public sealed record DisplayNamePayload { public string? Name { get; init; } }
+
 public sealed record SyncRequest
 {
     public List<SyncEventPayload>? Events { get; init; }
@@ -174,4 +177,30 @@ public sealed record SettingsDto
 public sealed record UpdateSettingsPayload
 {
     public string? RoundingMode { get; init; }
+}
+
+// ---------- Друзья и совместные мероприятия (фаза 2+: друзья) ----------
+
+/// <summary>Пользователь в ответе поиска (узкий каталог: друзья + члены своих мероприятий).</summary>
+public sealed record UserSearchDto(Guid UserId, string DisplayName);
+
+/// <summary>Запрос дружбы в списках входящих/исходящих.</summary>
+public sealed record FriendRequestDto(
+    Guid Id, Guid FromUserId, string FromDisplayName, Guid ToUserId, string Status, DateTime CreatedAtUtc);
+
+/// <summary>Подтверждённый друг (каноничная пара — направление не важно).</summary>
+public sealed record FriendDto(Guid OtherUserId, string DisplayName);
+
+/// <summary>Добавление в друзья: целевой пользователь.</summary>
+public sealed record AddFriendPayload
+{
+    public Guid? ToUserId { get; init; }
+}
+
+/// <summary>Ответ GET /api/friends: друзья + входящие + исходящие запросы.</summary>
+public sealed record FriendsResponse
+{
+    public required List<FriendDto> Friends { get; init; }
+    public required List<FriendRequestDto> Incoming { get; init; }
+    public required List<FriendRequestDto> Outgoing { get; init; }
 }

@@ -80,6 +80,12 @@ public sealed class EventService
 
         _db.ExpenseEvents.Add(ev);
         _db.SaveChanges();
+
+        // Владелец — член мероприятия с ролью owner (ровно одна строка на
+        // мероприятие; создаётся вместе с мероприятием).
+        _db.EventMembers.Add(new EventMember { EventId = ev.Id, UserId = userId, Role = "owner", JoinedAtUtc = now });
+        _db.SaveChanges();
+
         return new EventDto(ev.Id, ev.Name, ev.CreatedAtUtc, ev.UpdatedAtUtc, 0);
     }
 

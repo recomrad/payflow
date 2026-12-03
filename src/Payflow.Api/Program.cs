@@ -28,10 +28,12 @@ builder.Services.AddScoped<EventService>();
 builder.Services.AddScoped<ParticipantService>();
 builder.Services.AddScoped<SplitService>();
 builder.Services.AddScoped<SettingsService>();
-builder.Services.AddScoped<SyncService>();
+    builder.Services.AddScoped<SyncService>();
+    builder.Services.AddScoped<FriendService>();
 
 // Данные — только для вошедшего: пользователь из cookie-сессии.
 builder.Services.AddScoped<IAppScope, SessionAppScope>();
+builder.Services.AddScoped<UserService>();
 
 builder.Services.ConfigureHttpJsonOptions(o =>
     o.SerializerOptions.Converters.Add(new RoundingModeJsonConverter()));

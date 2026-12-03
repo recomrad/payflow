@@ -98,6 +98,10 @@ namespace Payflow.Api.Migrations
                         onDelete: ReferentialAction.Restrict);
                 });
 
+            migrationBuilder.Sql(
+                @"INSERT INTO ""EventMembers""(""EventId"", ""UserId"", ""Role"", ""JoinedAtUtc"") " +
+                @"SELECT ""Id"", ""OwnerUserId"", 'owner', datetime('now') FROM ""ExpenseEvents"" WHERE ""OwnerUserId"" IS NOT NULL");
+
             migrationBuilder.CreateIndex(
                 name: "ix_participants_event_user",
                 table: "EventParticipants",

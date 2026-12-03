@@ -110,6 +110,41 @@ public static class PayflowEndpoints
             return Results.NoContent();
         });
 
+        // ---------- Друзья (только вошедшие) ----------
+
+        // Друзья + входящие/исходящие запросы дружбы.
+        g.MapGet("/friends", (IAppScope scope, FriendService svc) => Results.Ok(svc.List(scope.User.Id)));
+
+        // Запрос дружбы: только друзья/участники ваших мероприятий не видны —
+        // целевой пользователь не существует → «Пользователь не найден» (400).
+        g.MapPost("/friends/request", (IAppScope scope, FriendService svc, AddFriendPayload? payload) =>
+        {
+            var toUserId = payload?.ToUserId;
+            if (toUserId is null || toUserId == Guid.Empty)
+            {
+                throw new ValidationException("Укажите пользователя для запроса дружбы.");
+            }
+
+            return Results.Ok(svc.Request(scope.User.Id, toUserId.Value));
+        });
+
+        // Принять входящий запрос (fromUserId — кто зовёт).
+        g.MapPost("/friends/{fromUserId:guid}/accept", (IAppScope scope, Guid fromUserId, FriendService svc) =>
+            Results.Ok(svc.Accept(scope.User.Id, fromUserId)));
+
+        // Отклонить входящий запрос (строка остаётся declined — история).
+        g.MapPost("/friends/{fromUserId:guid}/decline", (IAppScope scope, Guid fromUserId, FriendService svc) =>
+            Results.Ok(svc.Decline(scope.User.Id, fromUserId)));
+
+        // Убрать из друзей (для обоих направлений).
+        g.MapDelete("/friends/{otherUserId:guid}", (IAppScope scope, Guid otherUserId, FriendService svc) =>
+            Results.Ok(svc.Remove(scope.User.Id, otherUserId)));
+
+        // Поиск пользователей — ТОЛЬКО друзья + члены мероприятий, где я владелец.
+        // Пустой q — пустой список (каталога всех пользователей нет).
+        g.MapGet("/users", (IAppScope scope, FriendService svc, [FromQuery] string? q) =>
+            Results.Ok(svc.SearchUsers(scope.User.Id, q)));
+
         // ---------- Мероприятия (только вошедшие) ----------
 
         // Список мероприятий пользователя (в порядке создания).
@@ -192,6 +227,21 @@ public static class PayflowEndpoints
 
         // Снапшот из localStorage: ДОБАВЛЯЕТ мероприятия в профиль
         // (существующие не удаляются); пустой снапшот — 400.
+        
+
+        g.MapPost("/me/display-name", async (IAppScope scope, UserService users, DisplayNamePayload payload) =>
+        {
+            try
+            {
+                var name = await users.SetDisplayNameAsync(scope.User.Id, payload.Name);
+                return Results.Ok(new { displayName = name });
+            }
+            catch (ValidationException e)
+            {
+                return Results.BadRequest(new { error = e.Message });
+            }
+        });
+
         g.MapPost("/sync", (IAppScope scope, SyncService svc, SyncRequest payload) =>
             Results.Ok(svc.Import(scope, payload)));
 
