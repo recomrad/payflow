@@ -946,7 +946,6 @@ window.renderFriendsCount = function (n) {
     var c = $("#friends-count") || $("#friends-panel-count");
     if (c) c.textContent = (n || 0) + "/200";
 };
-});
 
 // Баннер с ошибкой входа (callback редиректит на /?auth_error=…):
 // показать и убрать параметр из URL, чтобы при F5 не всплывал снова.
