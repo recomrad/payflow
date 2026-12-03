@@ -36,6 +36,33 @@ namespace Payflow.Api.Migrations
                     b.ToTable("Settings");
                 });
 
+            modelBuilder.Entity("Payflow.Api.Data.EventMember", b =>
+                {
+                    b.Property<Guid>("EventId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("JoinedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Role")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("EventId", "UserId");
+
+                    b.HasIndex("UserId")
+                        .HasDatabaseName("ix_event_members_user");
+
+                    b.ToTable("EventMembers", t =>
+                        {
+                            t.HasCheckConstraint("ck_event_members_role", "\"Role\" IN ('owner','editor','viewer')");
+                        });
+                });
+
             modelBuilder.Entity("Payflow.Api.Data.EventParticipant", b =>
                 {
                     b.Property<Guid>("Id")
@@ -59,10 +86,17 @@ namespace Payflow.Api.Migrations
                     b.Property<int>("Position")
                         .HasColumnType("INTEGER");
 
+                    b.Property<Guid?>("UserId")
+                        .HasColumnType("TEXT");
+
                     b.HasKey("Id");
 
                     b.HasIndex("EventId", "Position")
                         .HasDatabaseName("ix_participants_event_position");
+
+                    b.HasIndex("EventId", "UserId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_participants_event_user");
 
                     b.ToTable("EventParticipants");
                 });
@@ -124,6 +158,66 @@ namespace Payflow.Api.Migrations
                     b.ToTable("ExternalLogins");
                 });
 
+            modelBuilder.Entity("Payflow.Api.Data.Friend", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("FriendUserId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("UserId", "FriendUserId");
+
+                    b.HasIndex("FriendUserId");
+
+                    b.HasIndex("UserId", "FriendUserId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_friends_pair");
+
+                    b.ToTable("Friends", t =>
+                        {
+                            t.HasCheckConstraint("ck_friends_canonical", "\"UserId\" < \"FriendUserId\"");
+                        });
+                });
+
+            modelBuilder.Entity("Payflow.Api.Data.FriendRequest", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("FromUserId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("ToUserId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ToUserId")
+                        .HasDatabaseName("ix_friend_requests_to");
+
+                    b.HasIndex("FromUserId", "ToUserId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_friend_requests_pair");
+
+                    b.ToTable("FriendRequests", t =>
+                        {
+                            t.HasCheckConstraint("ck_friend_requests_status", "\"Status\" IN ('pending','accepted','declined')");
+                        });
+                });
+
             modelBuilder.Entity("Payflow.Api.Data.User", b =>
                 {
                     b.Property<Guid>("Id")
@@ -150,6 +244,25 @@ namespace Payflow.Api.Migrations
                         .HasForeignKey("EventId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("Payflow.Api.Data.EventMember", b =>
+                {
+                    b.HasOne("Payflow.Api.Data.ExpenseEvent", "Event")
+                        .WithMany()
+                        .HasForeignKey("EventId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Payflow.Api.Data.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Event");
+
+                    b.Navigation("User");
                 });
 
             modelBuilder.Entity("Payflow.Api.Data.EventParticipant", b =>
@@ -183,6 +296,36 @@ namespace Payflow.Api.Migrations
                         .IsRequired();
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("Payflow.Api.Data.Friend", b =>
+                {
+                    b.HasOne("Payflow.Api.Data.User", null)
+                        .WithMany()
+                        .HasForeignKey("FriendUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Payflow.Api.Data.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Payflow.Api.Data.FriendRequest", b =>
+                {
+                    b.HasOne("Payflow.Api.Data.User", null)
+                        .WithMany()
+                        .HasForeignKey("FromUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Payflow.Api.Data.User", null)
+                        .WithMany()
+                        .HasForeignKey("ToUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Payflow.Api.Data.ExpenseEvent", b =>

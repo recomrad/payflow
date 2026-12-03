@@ -54,8 +54,55 @@ public class ExpenseEvent
 }
 
 /// <summary>
+/// Дружба между двумя пользователями: одна строка на пару, каноничный порядок
+/// (UserId меньше FriendUserId), направление не важно. Лимит — сервисный слой.
+/// </summary>
+public class Friend
+{
+    public Guid UserId { get; set; }
+    public Guid FriendUserId { get; set; }
+    public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
+}
+
+/// <summary>
+/// Запрос дружбы: FromUserId → ToUserId, одна строка на пару (уникальность),
+/// статус pending/accepted/declined. accepted — только история; живая дружба
+/// живёт в Friends (принятие переносит строку в Friends и удаляет запрос).
+/// </summary>
+public class FriendRequest
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid FromUserId { get; set; }
+    public Guid ToUserId { get; set; }
+    /// <summary>pending | accepted | declined.</summary>
+    public string Status { get; set; } = "pending";
+    public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
+}
+
+/// <summary>
+/// Член мероприятия (доступ): роль owner/editor/viewer. Owner — ровно один
+/// (создаётся вместе с мероприятием). Чужие мероприятия по членству видны
+/// в списке, права — по роли. Удаление мероприятия удаляет членство (каскад).
+/// </summary>
+public class EventMember
+{
+    public Guid EventId { get; set; }
+    public Guid UserId { get; set; }
+    /// <summary>owner | editor | viewer.</summary>
+    public string Role { get; set; } = "viewer";
+    public DateTime JoinedAtUtc { get; set; } = DateTime.UtcNow;
+
+    public ExpenseEvent Event { get; set; } = null!;
+    public User User { get; set; } = null!;
+}
+
+/// <summary>
 /// Участник мероприятия: отображаемое имя (повторы разрешены), взнос в целых
 /// рублях и флаг «Не скидывается». Ключ — Id, имя не является ключом.
+/// UserId — привязка к пользователю («участник-друг»): null у текстовых
+/// участников (обычное имя) и при отвязке правкой имени; уникальность
+/// (EventId, UserId) не даёт добавить одного пользователя дважды, но
+/// несколько NULL не конфликтуют.
 /// </summary>
 public class EventParticipant
 {
@@ -68,6 +115,8 @@ public class EventParticipant
     /// <summary>Позиция в списке (порядок отображения).</summary>
     public int Position { get; set; }
     public Guid EventId { get; set; }
+    /// <summary>Пользователь, если участник добавлен как друг; иначе null (текстовый участник или отвязанное имя).</summary>
+    public Guid? UserId { get; set; }
 
     public ExpenseEvent Event { get; set; } = null!;
 }
