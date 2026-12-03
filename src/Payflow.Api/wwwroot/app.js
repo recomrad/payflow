@@ -543,7 +543,7 @@ async function addParticipant(name, amount, noShare) {
     if (dataMode === "local") {
         const ev = getCurrentEvent();
         if (!ev) return;
-        ev.participants.push({ id: newLocalId(), name, paidAmount: amount, noShare, role: $("#newEventRole" ? $("#newEventRole").value : "participant") || "participant" });
+        ev.participants.push({ id: newLocalId(), name, paidAmount: amount, noShare, role: "participant" });
         touchEvent(ev);
         writeLocalState();
         renderList();
@@ -551,7 +551,7 @@ async function addParticipant(name, amount, noShare) {
     }
     await api(`/api/events/${currentEventId}/participants`, {
         method: "POST",
-        body: JSON.stringify({ name: name.trim(), paidAmount: Number(amount), noShare, role: ($("#newEventRole").value || "participant") }),
+        body: JSON.stringify({ name: name.trim(), paidAmount: Number(amount), noShare, role: "participant" }),
     });
     await loadParticipants();
 }
