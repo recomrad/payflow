@@ -206,7 +206,7 @@ public sealed record UpdateSettingsPayload
 // ---------- Друзья и совместные мероприятия (фаза 2+: друзья) ----------
 
 /// <summary>Пользователь в ответе поиска (узкий каталог: друзья + члены своих мероприятий).</summary>
-public sealed record UserSearchDto(Guid UserId, string DisplayName);
+public sealed record UserSearchDto(Guid UserId, string DisplayName, string? Email);
 
 /// <summary>Запрос дружбы в списках входящих/исходящих.</summary>
 public sealed record FriendRequestDto(
@@ -219,6 +219,7 @@ public sealed record FriendDto(Guid OtherUserId, string DisplayName);
 public sealed record AddFriendPayload
 {
     public Guid? ToUserId { get; init; }
+    public string? Email { get; init; }
 }
 
 /// <summary>Ответ GET /api/friends: друзья + входящие + исходящие запросы.</summary>

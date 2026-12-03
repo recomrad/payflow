@@ -1,3 +1,4 @@
+using Payflow.Api.Models;
 using Microsoft.EntityFrameworkCore;
 using Payflow.Api.Data;
 using Payflow.Core;
@@ -17,7 +18,60 @@ public sealed class UserService
         _db = db;
     }
 
-    public async Task<string> SetDisplayNameAsync(Guid userId, string? desired)
+        /// <summary>Поиск людей для панели «Друзья»: все зарегистрированные (имя/ник/email), кроме себя; друзья первыми.</summary>
+    public async Task<IReadOnlyList<UserSearchDto>> SearchPeopleAsync(string? q, Guid excludeUserId)
+    {
+        var normalized = (q ?? string.Empty).Trim();
+        if (normalized.Length < 1 || normalized.Length > 100)
+        {
+            return Array.Empty<UserSearchDto>();
+        }
+
+        var like = "%" + normalized.Replace("[", "[[]") + "%";
+        var candidates = await _db.Users
+            .Where(u => u.Id != excludeUserId)
+            .Where(u => EF.Functions.Like(u.DisplayName, like))
+            .Take(20)
+            .ToListAsync();
+
+        var friendIds = new HashSet<Guid>(
+            _db.Friends.Where(f => f.UserId == excludeUserId || f.FriendUserId == excludeUserId)
+                .Select(f => f.UserId == excludeUserId ? f.FriendUserId : f.UserId));
+
+        return candidates
+            .OrderByDescending(u => friendIds.Contains(u.Id))
+            .ThenBy(u => u.DisplayName)
+            .Take(10)
+            .Select(u => new UserSearchDto(u.Id, u.DisplayName, ""))
+            .ToList();
+    }
+
+    /// <summary>Найти пользователя по email (запрос дружбы по email). null — не найден или это я.</summary>
+    /// <summary>Найти id пользователя по тексту (email/имя) для запроса дружбы. null — не найден/это я.</summary>
+    public async Task<Guid?> FindUserIdByTextAsync(string? text, Guid excludeUserId)
+    {
+        if (string.IsNullOrWhiteSpace(text) || text.Length > 200)
+        {
+            return null;
+        }
+
+        var trimmed = text.Trim();
+        var exact = await _db.Users
+            .Where(u => u.Id != excludeUserId && u.DisplayName == trimmed)
+            .Select(u => (Guid?)u.Id)
+            .FirstOrDefaultAsync();
+        if (exact is not null)
+        {
+            return exact;
+        }
+
+        return await _db.Users
+            .Where(u => u.Id != excludeUserId && u.DisplayName.Contains(trimmed))
+            .Select(u => (Guid?)u.Id)
+            .FirstOrDefaultAsync();
+    }
+
+public async Task<string> SetDisplayNameAsync(Guid userId, string? desired)
     {
         var name = (desired ?? string.Empty).Trim();
         if (name.Length is < 1 or > 100)

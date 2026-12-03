@@ -117,15 +117,22 @@ public static class PayflowEndpoints
 
         // Запрос дружбы: только друзья/участники ваших мероприятий не видны —
         // целевой пользователь не существует → «Пользователь не найден» (400).
-        g.MapPost("/friends/request", (IAppScope scope, FriendService svc, AddFriendPayload? payload) =>
+        g.MapPost("/friends/request", async (IAppScope scope, FriendService svc, UserService users, AddFriendPayload? payload) =>
         {
             var toUserId = payload?.ToUserId;
             if (toUserId is null || toUserId == Guid.Empty)
             {
-                throw new ValidationException("Укажите пользователя для запроса дружбы.");
+                var byEmail = await users.FindUserIdByTextAsync(payload?.Email, scope.User.Id);
+                if (byEmail is null)
+                {
+                    return Results.BadRequest(new { message = "Укажите toUserId, email или имя зарегистрированного пользователя." });
+                }
+
+                toUserId = byEmail;
             }
 
-            return Results.Ok(svc.Request(scope.User.Id, toUserId.Value));
+            svc.Request(scope.User.Id, toUserId.Value);
+            return Results.Ok(new { status = "sent" });
         });
 
         // Принять входящий запрос (fromUserId — кто зовёт).
@@ -142,8 +149,8 @@ public static class PayflowEndpoints
 
         // Поиск пользователей — ТОЛЬКО друзья + члены мероприятий, где я владелец.
         // Пустой q — пустой список (каталога всех пользователей нет).
-        g.MapGet("/users", (IAppScope scope, FriendService svc, [FromQuery] string? q) =>
-            Results.Ok(svc.SearchUsers(scope.User.Id, q)));
+        g.MapGet("/users", async (IAppScope scope, UserService users, [FromQuery] string? q) =>
+            Results.Ok(await users.SearchPeopleAsync(q, scope.User.Id)));
 
         // ---------- Мероприятия (только вошедшие) ----------
 

@@ -195,7 +195,7 @@ public sealed class FriendService
             .Where(u => u.DisplayName.Contains(q, StringComparison.OrdinalIgnoreCase))
             .OrderBy(u => u.DisplayName, StringComparer.OrdinalIgnoreCase)
             .Take(10)
-            .Select(u => new UserSearchDto(u.Id, u.DisplayName))
+            .Select(u => new UserSearchDto(u.Id, u.DisplayName, ""))
             .ToList();
         return cands;
     }
