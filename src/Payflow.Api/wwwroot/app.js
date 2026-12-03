@@ -146,6 +146,8 @@ function readLocalState() {
                             roundingMode: (ev.settings && typeof ev.settings.roundingMode === "string")
                                 ? ev.settings.roundingMode : "up1",
                         },
+                        defaultParticipantRole: (typeof ev.defaultParticipantRole === "string" && ev.defaultParticipantRole)
+                            ? ev.defaultParticipantRole : "participant",
                     });
                 }
                 if (out.length > 0) {
@@ -541,7 +543,7 @@ async function addParticipant(name, amount, noShare) {
     if (dataMode === "local") {
         const ev = getCurrentEvent();
         if (!ev) return;
-        ev.participants.push({ id: newLocalId(), name, paidAmount: amount, noShare });
+        ev.participants.push({ id: newLocalId(), name, paidAmount: amount, noShare, role: $("#newEventRole" ? $("#newEventRole").value : "participant") || "participant" });
         touchEvent(ev);
         writeLocalState();
         renderList();
@@ -549,7 +551,7 @@ async function addParticipant(name, amount, noShare) {
     }
     await api(`/api/events/${currentEventId}/participants`, {
         method: "POST",
-        body: JSON.stringify({ name: name.trim(), paidAmount: Number(amount), noShare }),
+        body: JSON.stringify({ name: name.trim(), paidAmount: Number(amount), noShare, role: ($("#newEventRole").value || "participant") }),
     });
     await loadParticipants();
 }
@@ -903,12 +905,15 @@ async function refreshCalculation() {
 function updateAuthUi() {
     const loginBtn = $("#login-btn");
     const logoutBtn = $("#logout-btn");
+    const friendsBtn = $("#friends-btn");
     if (sessionInfo.authenticated) {
         loginBtn.hidden = true;
         logoutBtn.hidden = false;
+        friendsBtn.hidden = false;
         $("#auth-user").textContent = sessionInfo.userName || "";
     } else {
         logoutBtn.hidden = true;
+        friendsBtn.hidden = true;
         loginBtn.hidden = sessionInfo.authConfigured !== true;
     }
 }
@@ -925,6 +930,22 @@ $("#logout-btn").addEventListener("click", async () => {
         // переносился) снова доступен; перенесённые данные остаются в базе.
         window.location.href = "/";
     }
+});
+$("#friends-btn").addEventListener("click", function () {
+    var panel = $("#friends-panel");
+    if (panel) panel.hidden = false;
+    if (window.PayflowFriends) window.PayflowFriends.open();
+});
+$("#friends-close").addEventListener("click", function () {
+    var panel = $("#friends-panel");
+    if (panel) panel.hidden = true;
+    if (window.PayflowFriends) window.PayflowFriends.close();
+});
+// живой счётчик друзей в шапке (фаза 2+)
+window.renderFriendsCount = function (n) {
+    var c = $("#friends-count") || $("#friends-panel-count");
+    if (c) c.textContent = (n || 0) + "/200";
+};
 });
 
 // Баннер с ошибкой входа (callback редиректит на /?auth_error=…):

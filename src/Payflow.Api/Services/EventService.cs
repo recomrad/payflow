@@ -60,7 +60,7 @@ public sealed class EventService
         return ev;
     }
 
-    public EventDto Create(Guid userId, string? name)
+    public EventDto Create(Guid userId, string? name, string? defaultParticipantRole = null)
     {
         var count = _db.ExpenseEvents.Count(e => e.OwnerUserId == userId);
         if (count >= MaxEvents)
@@ -76,6 +76,7 @@ public sealed class EventService
             OwnerUserId = userId,
             CreatedAtUtc = now,
             UpdatedAtUtc = now,
+            DefaultParticipantRole = (defaultParticipantRole ?? "participant").ToLowerInvariant() is "viewer" ? "viewer" : "participant",
         };
 
         _db.ExpenseEvents.Add(ev);

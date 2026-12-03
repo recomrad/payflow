@@ -58,11 +58,13 @@ public sealed class ParticipantService
             .Where(p => p.EventId == eventId)
             .Max(p => (int?)p.Position) ?? -1;
 
+        var normRole = (payload.Role ?? "participant").ToLowerInvariant() is "viewer" ? "viewer" : "participant";
         var p = new EventParticipant
         {
             Name = name,
             PaidAmount = amount,
             NoShare = payload.NoShare,
+            Role = normRole,
             Position = maxPosition + 1,
             EventId = eventId,
         };
@@ -100,6 +102,12 @@ public sealed class ParticipantService
         if (payload.NoShare.HasValue && payload.NoShare.Value != p.NoShare)
         {
             p.NoShare = payload.NoShare.Value;
+        }
+
+        if (payload.Role is not null)
+        {
+            var nr = payload.Role.Trim().ToLowerInvariant() is "viewer" ? "viewer" : "participant";
+            if (nr != p.Role) p.Role = nr;
         }
 
         _db.SaveChanges();

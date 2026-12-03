@@ -5,6 +5,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Payflow — расчёт скидываний</title>
   <link rel="stylesheet" href="styles.css">
+  <style>
+    .friends-panel { position: fixed; right: 12px; top: 64px; z-index: 60; width: 340px; max-height: 500px; overflow: auto;
+      background: #fff; border: 1px solid #ddd; border-radius: 10px; box-shadow: 0 6px 18px rgba(0,0,0,.12); padding: 8px 10px; }
+    .friends-head { display: flex; align-items: center; justify-content: space-between; font-weight: 600; padding: 4px 0; }
+    .friends-section { padding: 6px 0; }
+    .friends-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid #eee; }
+    .friends-row .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .badge { background: #2563eb; color: #fff; border-radius: 10px; padding: 1px 7px; font-size: 11px; margin-left: 4px; }
+    .friends-empty { color: #888; font-size: 13px; padding: 4px 0; }
+  </style>
 </head>
 <body>
   <header class="app-header">
@@ -13,6 +23,7 @@
     <div class="auth" id="auth-area">
         <span id="auth-user" class="auth-user"></span>
         <button type="button" class="btn small" id="logout-btn" hidden>Выйти</button>
+        <button type="button" class="btn small" id="friends-btn" hidden>Друзья <span id="friends-count" class="badge">0</span></button>
         <button type="button" class="btn small" id="login-btn" >Войти через Яндекс ID</button>
     </div>
   </header>
@@ -107,6 +118,15 @@
     </section>
   </main>
 
+  <div id="friends-panel" class="friends-panel" hidden>
+    <div class="friends-head"><span>Друзья <span id="friends-panel-count" class="badge">0/200</span></span><button type="button" class="btn small" id="friends-close">×</button></div>
+    <input type="text" id="friend-search" class="field grow" placeholder="Поиск: друзья и члены ваших мероприятий" autocomplete="off">
+    <div id="friend-search-results"></div>
+    <div class="friends-section"><b>Друзья</b><div id="friends-list"></div></div>
+    <div class="friends-section"><b>Входящие</b><div id="friends-incoming"></div></div>
+    <div class="friends-section"><b>Исходящие</b><div id="friends-outgoing"></div></div>
+  </div>
+
   <footer class="app-footer">
     <p id="storage-hint" class="hint" hidden></p>
     <p>Одинаковые имена — разные участники; они не объединяются при расчёте.
@@ -114,5 +134,6 @@
   </footer>
 
   <script src="app.js"></script>
+  <script src="app-friends.js"></script>
 </body>
 </html>

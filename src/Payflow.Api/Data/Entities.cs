@@ -48,6 +48,8 @@ public class ExpenseEvent
     public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
     /// <summary>Время последнего изменения (название, участники, настройки) — для сортировки списка.</summary>
     public DateTime UpdatedAtUtc { get; set; } = DateTime.UtcNow;
+    /// <summary>Роль новых участников по умолчанию: participant | viewer (столбец DefaultParticipantRole).</summary>
+    public string DefaultParticipantRole { get; set; } = "participant";
 
     public User Owner { get; set; } = null!;
     public ICollection<EventParticipant> Participants { get; set; } = new List<EventParticipant>();
@@ -114,6 +116,8 @@ public class EventParticipant
     public bool NoShare { get; set; }
     /// <summary>Позиция в списке (порядок отображения).</summary>
     public int Position { get; set; }
+    /// <summary>Роль в мероприятии: participant (по умолчанию) | viewer | owner — строка в БД.</summary>
+    public string Role { get; set; } = "participant";
     public Guid EventId { get; set; }
     /// <summary>Пользователь, если участник добавлен как друг; иначе null (текстовый участник или отвязанное имя).</summary>
     public Guid? UserId { get; set; }

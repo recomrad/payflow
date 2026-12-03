@@ -8,7 +8,8 @@ public sealed record ParticipantDto(
     string Name,
     long PaidAmount,
     bool NoShare,
-    int Position);
+    int Position,
+    string Role = "participant");
 
 /// <summary>Мероприятие (расчёт) в ответах API.</summary>
 public sealed record EventDto(
@@ -22,6 +23,8 @@ public sealed record EventDto(
 public sealed record CreateEventPayload
 {
     public string? Name { get; init; }
+    /// <summary>Роль новых участников по умолчанию: participant | viewer.</summary>
+    public string? DefaultParticipantRole { get; init; }
 }
 
 /// <summary>Переименование мероприятия (1..100 символов, проверяется на сервере).</summary>
@@ -36,6 +39,7 @@ public sealed record CreateParticipantPayload
     public string? Name { get; init; }
     public long? PaidAmount { get; init; }
     public bool NoShare { get; init; }
+    public string? Role { get; init; }
 }
 
 /// <summary>Обновление участника: задаются только переданные поля.</summary>
@@ -44,6 +48,7 @@ public sealed record UpdateParticipantPayload
     public string? Name { get; init; }
     public long? PaidAmount { get; init; }
     public bool? NoShare { get; init; }
+    public string? Role { get; init; }
 }
 
 /// <summary>

@@ -154,7 +154,7 @@ public static class PayflowEndpoints
         // Создание мероприятия (название опциональное, до 100 символов).
         g.MapPost("/events", (IAppScope scope, EventService svc, CreateEventPayload? payload) =>
         {
-            var ev = svc.Create(scope.User.Id, payload?.Name);
+            var ev = svc.Create(scope.User.Id, payload?.Name, payload?.DefaultParticipantRole);
             return Results.Created($"/api/events/{ev.Id}", ev);
         });
 
