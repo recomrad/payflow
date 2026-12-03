@@ -83,6 +83,8 @@
 
     function friendPickerHtml(userId) {
         return '<select class="pf-ev-select"><option value="">— мероприятие —</option></select>' +
+            '<select class="pf-ev-role" data-fid="' + escapeHtml(userId) + '">' +
+            '<option value="Viewer">зритель</option><option value="Editor">редактор</option><option value="Owner">владелец</option></select>' +
             '<button class="pf-btn pf-btn-small" data-action="add-ev" data-id="' + escapeHtml(userId) + '">+участник</button>';
     }
 
@@ -132,8 +134,9 @@
         var sel = row ? row.querySelector(".pf-ev-select") : null;
         var evId = sel ? sel.value : "";
         if (!evId) { toast("Сначала выберите мероприятие в списке рядом с другом", true); return; }
-        api("/api/events/" + evId + "/participants/from-user", function (ok, body) {
-            if (ok) { toast((body && body.name ? body.name : "Друг") + " добавлен участником мероприятия"); }
+        var role = (row && row.querySelector(".pf-ev-role")) ? row.querySelector(".pf-ev-role").value : "Viewer";
+        api("/api/events/" + evId + "/members", { method: "POST", body: JSON.stringify({ userId: userId, role: role }) }, function (ok, body) {
+            if (ok) { toast((body && body.displayName ? body.displayName : "Друг") + " — участник мероприятия (" + role + ")"); }
             else { toast("Не удалось: " + (body && body.message ? body.message : "нет прав"), true); }
         }, "POST", JSON.stringify({ userId: userId }));
     }
