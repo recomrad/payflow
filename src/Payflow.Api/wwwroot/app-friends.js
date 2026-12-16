@@ -1,252 +1,317 @@
-// ==== Payflow — экран «Друзья» (фаза 2+). Зависит от app.js: $, api(),
-// currentUserId, renderFriendsCount (если объявлена).
-// Самодостаточный: панель, поиск пользователей, запросы, принятие/отклонение/удаление,
-// «+участник» (из друга в участники мероприятия), лимит 200.
-// Подключается ПОСЛЕ app.js только вошедшим (data-auth) — см. index.html.
+// ==== Payflow — панель «Друзья» (фаза 2+5).
+// Зависимости от app.js: api(path, options) — промис, бросает Error с русским
+// сообщением сервера; renderFriendsCount(n); window.pfCurrentEventId().
+// Разметка (index.html): #friends-panel, #friend-search, #friend-search-results,
+// #friends-list, #friends-incoming, #friends-outgoing.
+// Роли мероприятия на сервере: viewer | editor (нижний регистр, нормализуется).
+// Подключается после app.js; кнопка «Друзья» видна только вошедшим.
 
 (function () {
     "use strict";
 
-    var FRIENDS_LIMIT = 200;
     var searchTimer = null;
+    var invitesTimer = null;
+    var eventsCache = null;
 
-    function el(id) { return document.getElementById(id); }
+    function $(id) { return document.getElementById(id); }
 
-    function escapeHtml(s) {
-        return String(s ?? "").replace(/[&<>"']/g, function (c) {
+    function esc(s) {
+        return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
             return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
         });
     }
 
-    // ---------- Поиск пользователей (все зарегистрированные; друзья первыми) ----------
-
-    function searchUsers(q, cb) {
-        if (!q || !q.trim()) { cb([]); return; }
-        api("/api/users?q=" + encodeURIComponent(q.trim()), function (ok, data) {
-            cb(ok && Array.isArray(data) ? data : []);
-        });
+    function toast(message, isError) {
+        var box = $("pfToast");
+        if (!box) {
+            box = document.createElement("div");
+            box.id = "pfToast";
+            box.style.cssText = "position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:300;" +
+                "padding:8px 14px;border-radius:8px;max-width:80vw;font-size:14px;color:#fff;" +
+                "box-shadow:0 2px 8px rgba(0,0,0,.3);";
+            document.body.appendChild(box);
+        }
+        box.textContent = message || "";
+        box.style.background = isError ? "#b3261e" : "#1b5e20";
+        box.hidden = false;
+        clearTimeout(box._hideTimer);
+        box._hideTimer = setTimeout(function () { box.hidden = true; }, 3500);
     }
 
-    function friendIdsOf(data) {
-        var set = {};
-        (data.friends || []).forEach(function (f) { if (f && f.userId) set[f.userId] = true; });
-        return set;
-    }
-
-    function renderSearchResults(list) {
-        var box = el("pfFriendSearchResults");
-        if (!box) return;
-        if (!list || !list.length) { box.innerHTML = '<div class="pf-empty">Никого не найдено — все зарегистрированные пользователи, друзья выше в панели.</div>'; return; }
-        box.innerHTML = list.map(function (u) {
-            return '<div class="pf-friend-row" data-user-id="' + escapeHtml(u.userId) + '"><span class="pf-friend-name">' +
-                escapeHtml(u.displayName || u.userId) + '</span>' +
-                '<button class="pf-btn pf-btn-small" data-action="request" data-id="' + escapeHtml(u.userId) + '">Запрос</button></div>';
-        }).join("");
-    }
-
-    function attachSearch() {
-        var input = el("pfFriendSearchInput");
-        if (!input) return;
-        input.addEventListener("input", function () {
-            clearTimeout(searchTimer);
-            var q = input.value;
-            searchTimer = setTimeout(function () { searchUsers(q, renderSearchResults); }, 300);
-        });
-    }
-
-    // ---------- Мероприятия владельца (кэш для «+участник») ----------
-
-    function loadOwnEventsOnce(cb) {
-        if (!window.__pfOwnEventsLoaded) {
-            window.__pfOwnEventsLoaded = true;
-            api("/api/events", function (ok, evData) {
-                var items = (ok && evData && Array.isArray(evData.items)) ? evData.items : (Array.isArray(evData) ? evData : []);
-                window.__pfOwnEvents = items;
-                if (cb) cb(items);
-            });
-        } else { if (cb) cb(window.__pfOwnEvents || []); }
+    function authed() {
+        return typeof sessionInfo !== "undefined" && sessionInfo && sessionInfo.authenticated;
     }
 
     function currentEventId() {
         return (typeof window.pfCurrentEventId === "function") ? window.pfCurrentEventId() : null;
     }
 
+    function roleLabel(role) { return role === "editor" ? "редактор" : "зритель"; }
+
+    // Ждём, пока app.js получит /api/session (иначе запросы уйдут без кук).
+    function whenAuthed(cb) {
+        if (authed()) { cb(); return; }
+        var tries = 0;
+        var timer = setInterval(function () {
+            tries += 1;
+            if (authed()) { clearInterval(timer); cb(); }
+            else if (tries > 20) { clearInterval(timer); }
+        }, 500);
+    }
+
+    // ---------- Мероприятия (кэш для «+участник») ----------
+
+    function loadEvents() {
+        return api("/api/events").then(function (data) {
+            eventsCache = Array.isArray(data) ? data
+                : (data && Array.isArray(data.items) ? data.items : []);
+            return eventsCache;
+        }).catch(function (e) {
+            toast(e.message || "Не удалось загрузить мероприятия", true);
+            return eventsCache || [];
+        });
+    }
+
+    function eventOptions() {
+        var cur = currentEventId();
+        var html = '<option value="">— мероприятие —</option>';
+        (eventsCache || []).forEach(function (e) {
+            if (!e || !e.id) return;
+            html += '<option value="' + esc(e.id) + '"' + (cur === e.id ? ' selected' : '') + '>' +
+                esc(e.name || "Мероприятие") + '</option>';
+        });
+        return html;
+    }
+
+    function applyCurrentEvent() {
+        var cur = currentEventId();
+        if (!cur) return;
+        document.querySelectorAll("[data-event-select]").forEach(function (sel) { sel.value = cur; });
+    }
+
+    // ---------- Поиск пользователей (все зарегистрированные; друзья первыми) ----------
+
+    // Все подстановки в innerHTML проходят через esc() (HTML-экранирование),
+    // поэтому пользовательские строки не могут внедрить разметку.
+    function renderSearch(list) {
+        var box = $("friend-search-results");
+        if (!box) return;
+        if (!list || !list.length) {
+            box.innerHTML = '<div class="friends-empty">Никого не найдено. Введите имя зарегистрированного пользователя.</div>';
+            return;
+        }
+        var friendIds = {};
+        (window.__pfFriendIds || []).forEach(function (id) { friendIds[id] = true; });
+        box.innerHTML = list.map(function (u) {
+            return '<div class="friends-row"><span class="name">' + esc(u.displayName || u.userId) + '</span>' +
+                (friendIds[u.userId]
+                    ? '<span class="badge">уже в друзьях</span>'
+                    : '<button type="button" class="btn small" data-action="request" data-id="' + esc(u.userId) + '">Запрос</button>') +
+                '</div>';
+        }).join("");
+    }
+
+    function doSearch(q) {
+        var box = $("friend-search-results");
+        if (!box) return;
+        if (!q || !q.trim()) { box.innerHTML = ""; return; }
+        api("/api/users?q=" + encodeURIComponent(q.trim()))
+            .then(function (list) { renderSearch(Array.isArray(list) ? list : []); })
+            .catch(function (e) { toast(e.message || "Поиск не удался", true); });
+    }
+
     // ---------- Списки ----------
 
-    function loadAll(cb) {
-        loadOwnEventsOnce(function () {
-            api("/api/friends", function (ok, data) {
-                cb(ok ? data : { friends: [], incoming: [], outgoing: [] });
-            });
-        });
-    }
+    function renderFriends(data) {
+        data = data || {};
+        var friends = data.friends || [];
+        window.__pfFriendIds = friends.map(function (f) { return f.otherUserId; });
 
-    function friendPickerHtml(userId) {
-        return '<select class="pf-ev-select"><option value="">— мероприятие —</option></select>' +
-            '<select class="pf-ev-role" data-fid="' + escapeHtml(userId) + '">' +
-            '<option value="Viewer">зритель</option><option value="Editor">редактор</option><option value="Owner">владелец</option></select>' +
-            '<button class="pf-btn pf-btn-small" data-action="add-ev" data-id="' + escapeHtml(userId) + '">+участник</button>';
-    }
-
-    function renderLists(data) {
-        var friends = el("pfFriendsList"), incoming = el("pfIncomingList"), outgoing = el("pfOutgoingList");
-        if (friends) {
-            var ids = friendIdsOf(data);
-            friends.innerHTML = (data.friends || []).map(function (f) {
-                return '<div class="pf-friend-row" data-fid="' + escapeHtml(f.userId) + '"><span class="pf-friend-name">' +
-                    escapeHtml(f.displayName || f.userId) + '</span>' +
-                    friendPickerHtml(f.userId) +
-                    '<button class="pf-btn pf-btn-small pf-btn-danger" data-action="remove" data-id="' + escapeHtml(f.userId) + '">Удалить</button></div>';
-            }).join("") || '<div class="pf-empty">Пока нет друзей. Ищите по имени или email — друзья первыми в результатах.</div>';
+        var list = $("friends-list");
+        if (list) {
+            list.innerHTML = friends.map(function (f) {
+                return '<div class="friends-row" data-friend="' + esc(f.otherUserId) + '">' +
+                    '<span class="name">' + esc(f.displayName || f.otherUserId) + '</span>' +
+                    '<select data-event-select title="Мероприятие">' + eventOptions() + '</select>' +
+                    '<select data-role-select title="Роль в мероприятии">' +
+                    '<option value="viewer">зритель</option><option value="editor">редактор</option></select>' +
+                    '<button type="button" class="btn small" data-action="add-member" data-id="' + esc(f.otherUserId) + '">+участник</button>' +
+                    '<button type="button" class="btn small danger" data-action="remove-friend" data-id="' + esc(f.otherUserId) + '">Удалить</button>' +
+                    '</div>';
+            }).join("") || '<div class="friends-empty">Пока нет друзей. Найдите человека в поиске выше и отправьте запрос.</div>';
         }
-        if (incoming) incoming.innerHTML = (data.incoming || []).map(function (r) {
-            return '<div class="pf-friend-row"><span class="pf-friend-name">' + escapeHtml(r.displayName || r.fromUserId) + '</span>' +
-                '<button class="pf-btn pf-btn-small" data-action="accept" data-id="' + escapeHtml(r.fromUserId) + '">Принять</button>' +
-                '<button class="pf-btn pf-btn-small pf-btn-ghost" data-action="decline" data-id="' + escapeHtml(r.fromUserId) + '">Отклонить</button></div>';
-        }).join("") || '<div class="pf-empty">Нет входящих запросов.</div>';
-        if (outgoing) outgoing.innerHTML = (data.outgoing || []).map(function (r) {
-            return '<div class="pf-friend-row"><span class="pf-friend-name">' + escapeHtml(r.displayName || r.toUserId) + '</span>' +
-                '<span class="pf-friend-status">' + (r.status === "pending" ? "ожидает" : r.status) + "</span></div>";
-        }).join("") || '<div class="pf-empty">Нет исходящих запросов.</div>';
-        updateCount(data);
-        wirePickers();
+
+        var incoming = $("friends-incoming");
+        if (incoming) {
+            incoming.innerHTML = (data.incoming || []).map(function (r) {
+                return '<div class="friends-row"><span class="name">' + esc(r.fromDisplayName || r.fromUserId) + '</span>' +
+                    '<button type="button" class="btn small" data-action="accept-friend" data-id="' + esc(r.fromUserId) + '">Принять</button>' +
+                    '<button type="button" class="btn small" data-action="decline-friend" data-id="' + esc(r.fromUserId) + '">Отклонить</button></div>';
+            }).join("") || '<div class="friends-empty">Нет входящих запросов.</div>';
+        }
+
+        var outgoing = $("friends-outgoing");
+        if (outgoing) {
+            outgoing.innerHTML = (data.outgoing || []).map(function (r) {
+                return '<div class="friends-row"><span class="name">Ожидает ответа</span>' +
+                    '<span class="badge">' + esc(r.status === "pending" ? "ожидает" : r.status) + '</span></div>';
+            }).join("") || '<div class="friends-empty">Нет исходящих запросов.</div>';
+        }
+
+        var n = friends.length;
+        var count = $("friends-panel-count");
+        if (count) count.textContent = n + "/200";
+        if (typeof window.renderFriendsCount === "function") window.renderFriendsCount(n);
+        applyCurrentEvent();
     }
 
-    function updateCount(data) {
-        var n = (data.friends || []).length;
-        var c = el("pfFriendsCount");
-        if (c) c.textContent = n + "/" + FRIENDS_LIMIT;
-        if (typeof renderFriendsCount === "function") renderFriendsCount(n);
+    function loadAll() {
+        return api("/api/friends")
+            .then(function (data) { renderFriends(data); })
+            .catch(function (e) { toast(e.message || "Не удалось загрузить список друзей", true); });
     }
 
-    function wirePickers() {
-        var evs = window.__pfOwnEvents || [];
-        var cur = currentEventId();
-        document.querySelectorAll(".pf-ev-select").forEach(function (sel) {
-            sel.innerHTML = '<option value="">— мероприятие —</option>';
-            evs.forEach(function (e) { if (e && e.id) { sel.add(new Option(e.name || "Мероприятие", e.id)); } });
-            if (cur) { var hit = Array.prototype.slice.call(sel.options).some(function (o) { return o.value === cur; }); if (hit) sel.value = cur; }
-        });
+    // ---------- Приглашения в мероприятия (pending) ----------
+
+    function invitesBox() {
+        var panel = $("friends-panel");
+        if (!panel) return null;
+        var box = $("friends-invites");
+        if (!box) {
+            box = document.createElement("div");
+            box.id = "friends-invites";
+            box.className = "friends-section";
+            box.innerHTML = '<b>Приглашения в мероприятия</b><div id="friends-invites-list"></div>';
+            panel.appendChild(box);
+        }
+        return $("friends-invites-list");
     }
 
-    function addEvParticipant(userId) {
-        var row = document.querySelector('.pf-friend-row[data-fid="' + userId + '"]');
-        var sel = row ? row.querySelector(".pf-ev-select") : null;
-        var evId = sel ? sel.value : "";
-        if (!evId) { toast("Сначала выберите мероприятие в списке рядом с другом", true); return; }
-        var role = (row && row.querySelector(".pf-ev-role")) ? row.querySelector(".pf-ev-role").value : "Viewer";
-        api("/api/events/" + evId + "/members", { method: "POST", body: JSON.stringify({ userId: userId, role: role }) }, function (ok, body) {
-            if (ok) { toast((body && body.displayName ? body.displayName : "Друг") + " — участник мероприятия (" + role + ")"); }
-            else { toast("Не удалось: " + (body && body.message ? body.message : "нет прав"), true); }
-        }, "POST", JSON.stringify({ userId: userId }));
+    function loadInvites() {
+        var listEl = invitesBox();
+        if (!listEl) return;
+        api("/api/events/mine/pending")
+            .then(function (inv) {
+                var items = Array.isArray(inv) ? inv : (inv && Array.isArray(inv.items) ? inv.items : []);
+                if (!items.length) {
+                    listEl.innerHTML = '<div class="friends-empty">Нет приглашений.</div>';
+                    return;
+                }
+                listEl.innerHTML = items.map(function (i) {
+                    return '<div class="friends-row"><span class="name">' + esc(i.name || "Мероприятие") + '</span>' +
+                        '<span class="badge">' + esc(roleLabel(i.role)) + '</span>' +
+                        '<button type="button" class="btn small" data-action="invite-accept" data-event-id="' + esc(i.id) + '">Принять</button>' +
+                        '<button type="button" class="btn small" data-action="invite-decline" data-event-id="' + esc(i.id) + '">Отклонить</button></div>';
+                }).join("");
+            })
+            .catch(function (e) {
+                listEl.innerHTML = '<div class="friends-empty">' + esc(e.message || "Не удалось загрузить приглашения.") + '</div>';
+            });
     }
 
-    // ---------- Действия (делегирование) ----------
+    // ---------- Действия (делегирование на панель) ----------
 
     function actionHandler(e) {
-        var btn = e.target.closest("[data-action]");
-        if (!btn || !currentUserId) return;
-        var action = btn.getAttribute("data-action"), id = btn.getAttribute("data-id");
-        if (!id) return;
-        var target = id;
-        if (action === "request") {
-            api("/api/friends/request", { method: "POST", body: JSON.stringify({ toUserId: target }) }, function (ok) {
-                if (ok) { btn.textContent = "Отправлен"; btn.disabled = true; loadAll(renderLists); }
-            });
-        } else if (action === "accept" || action === "decline") {
-            api("/api/friends/" + target + "/" + action, { method: "POST" }, function (ok) { if (ok) loadAll(renderLists); });
-        } else if (action === "add-ev") {
-            addEvParticipant(target);
-        } else if (action === "remove") {
-            if (!window.confirm("Удалить дружбу?")) return;
-            api("/api/friends/" + target, { method: "DELETE" }, function (ok) { if (ok) loadAll(renderLists); });
-        }
-    }
-
-    function bindPanel() {
-        var root = el("pfFriendsPanel");
-        if (root) root.addEventListener("click", actionHandler);
-    }
-
-    // ---------- Публичный API ----------
-
-    window.PayflowFriends = {
-        open: function () {
-            var panel = el("pfFriendsPanel");
-            if (panel) panel.classList.remove("pf-hidden");
-            loadAll(renderLists);
-        },
-        close: function () {
-            var panel = el("pfFriendsPanel");
-            if (panel) panel.classList.add("pf-hidden");
-        },
-        init: function () {
-            attachSearch();
-            bindPanel();
-            loadAll(renderLists);
-        }
-    };
-
-    if (document.readyState === "loading") {
-        document.addEventListener("DOMContentLoaded", function () { window.PayflowFriends.init(); });
-    } else {
-        window.PayflowFriends.init();
-    }
-})();
-
-// ---- Приглашения в мероприятия (фаза 5 pending) — самодостаточный блок поверх панели «Друзья» ----
-(function () {
-    "use strict";
-    function el(id) { return document.getElementById(id); }
-    function esc(s) { return String(s || "").replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
-    function toast(msg, err) { if (window.toast) window.toast(msg, err); }
-    function loadInvites() {
-        var panel = el("pfFriendsPanel");
-        if (!panel) return;
-        window.api("/api/events/mine/pending", function (ok, inv) {
-            var items = [];
-            if (ok && inv) { if (Array.isArray(inv)) items = inv; else if (inv.items) items = inv.items; }
-            if (!items || !items.length) { var oldBox = el("pfInvitesList"); if (oldBox) oldBox.remove(); return; }
-            var box = el("pfInvitesList");
-            if (!box) {
-                box = document.createElement("div");
-                box.id = "pfInvitesList";
-                box.className = "pf-panel pf-invites";
-                var h = document.createElement("div"); h.className = "pf-panel-title"; h.textContent = "Приглашения в мероприятия";
-                box.appendChild(h);
-                var body = document.createElement("div"); body.className = "pf-invites-body"; body.id = "pfInvitesBody";
-                box.appendChild(body);
-                panel.appendChild(box);
-            }
-            var body = el("pfInvitesBody");
-            body.innerHTML = (items || []).map(function (i) {
-                var id = i && i.id ? i.id : "";
-                return '<div class="pf-invite-row" data-event-id="' + esc(id) + '">' +
-                    '<span class="pf-invite-name">' + (i && i.name ? esc(i.name) : "Мероприятие") + '</span>' +
-                    '<span class="pf-invite-role">' + (i && i.role ? esc(i.role) : "") + '</span>' +
-                    '<button class="pf-btn pf-btn-small" data-action="invite-accept" data-event-id="' + esc(id) + '">Принять</button>' +
-                    '<button class="pf-btn pf-btn-small pf-btn-ghost" data-action="invite-decline" data-event-id="' + esc(id) + '">Отклонить</button></div>';
-            }).join("") || '<div class="pf-empty">Нет приглашений в мероприятия.</div>';
-        });
-    }
-    function inviteAction(action, eventId) {
-        if (!eventId) { toast("Приглашение без события", true); return; }
-        window.api("/api/events/" + eventId + "/share/" + action, { method: "POST" }, function (ok, body) {
-            if (ok) { toast(action === "accept" ? "Приглашение принято" : "Приглашение отклонено"); loadInvites(); window.PayflowFriends && window.PayflowFriends.open && window.PayflowFriends.open(); }
-            else { toast("Не удалось: " + (body && body.message ? body.message : "ошибка"), true); }
-        });
-    }
-    document.addEventListener("click", function (e) {
         var btn = e.target && e.target.closest ? e.target.closest("[data-action]") : null;
         if (!btn) return;
         var action = btn.getAttribute("data-action");
-        if (action === "invite-accept" || action === "invite-decline") {
-            inviteAction(action, btn.getAttribute("data-event-id"));
+        var id = btn.getAttribute("data-id");
+        var eventId = btn.getAttribute("data-event-id");
+        var row = btn.closest(".friends-row");
+
+        if (action === "request") {
+            if (!id) return;
+            api("/api/friends/request", { method: "POST", body: JSON.stringify({ toUserId: id }) })
+                .then(function () { toast("Запрос отправлен"); loadAll(); })
+                .catch(function (e) { toast(e.message || "Не удалось отправить запрос", true); });
+            return;
         }
-    });
-    function init() {
-        loadInvites();
-        setInterval(loadInvites, 30000);
+
+        if (action === "accept-friend" || action === "decline-friend") {
+            if (!id) return;
+            var path = "/api/friends/" + id + "/" + (action === "accept-friend" ? "accept" : "decline");
+            api(path, { method: "POST" })
+                .then(function () { toast(action === "accept-friend" ? "Дружба принята" : "Запрос отклонён"); loadAll(); })
+                .catch(function (e) { toast(e.message || "Не удалось обработать запрос", true); });
+            return;
+        }
+
+        if (action === "remove-friend") {
+            if (!id) return;
+            if (!window.confirm("Удалить из друзей?")) return;
+            api("/api/friends/" + id, { method: "DELETE" })
+                .then(function () { toast("Удалено"); loadAll(); })
+                .catch(function (e) { toast(e.message || "Не удалось удалить", true); });
+            return;
+        }
+
+        if (action === "add-member") {
+            if (!id) return;
+            var sel = row ? row.querySelector("[data-event-select]") : null;
+            var evId = sel ? sel.value : "";
+            if (!evId) { toast("Сначала выберите мероприятие в списке рядом с другом", true); return; }
+            var roleSel = row ? row.querySelector("[data-role-select]") : null;
+            var role = roleSel ? roleSel.value : "viewer";
+            api("/api/events/" + evId + "/members", {
+                method: "POST",
+                body: JSON.stringify({ userId: id, role: role })
+            })
+                .then(function () { toast("Приглашение отправлено (" + roleLabel(role) + ")"); loadInvites(); })
+                .catch(function (e) { toast(e.message || "Не удалось добавить участника", true); });
+            return;
+        }
+
+        if (action === "invite-accept" || action === "invite-decline") {
+            if (!eventId) return;
+            var sharePath = "/api/events/" + eventId + "/share/" + (action === "invite-accept" ? "accept" : "decline");
+            api(sharePath, { method: "POST" })
+                .then(function () {
+                    toast(action === "invite-accept" ? "Приглашение принято" : "Приглашение отклонено");
+                    loadInvites();
+                    loadAll();
+                })
+                .catch(function (e) { toast(e.message || "Не удалось обработать приглашение", true); });
+        }
     }
-    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init); else init();
+
+    // ---------- Инициализация ----------
+
+    function init() {
+        var input = $("friend-search");
+        if (input) {
+            input.addEventListener("input", function () {
+                clearTimeout(searchTimer);
+                var q = input.value;
+                searchTimer = setTimeout(function () { doSearch(q); }, 300);
+            });
+        }
+        var panel = $("friends-panel");
+        if (panel) panel.addEventListener("click", actionHandler);
+
+        whenAuthed(function () {
+            loadEvents().then(function () { loadAll(); });
+            loadInvites();
+            if (!invitesTimer) invitesTimer = setInterval(loadInvites, 30000);
+        });
+    }
+
+    window.PayflowFriends = {
+        open: function () {
+            whenAuthed(function () {
+                loadEvents().then(function () { loadAll(); });
+                loadInvites();
+            });
+        },
+        close: function () {
+            var box = $("friend-search-results");
+            if (box) box.innerHTML = "";
+        },
+        init: init
+    };
+
+    if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", init);
+    } else {
+        init();
+    }
 })();
