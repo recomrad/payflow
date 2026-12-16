@@ -384,10 +384,47 @@ public sealed class EventService
         if (row is not null)
         {
             if (row.Pending) { row.Pending = false; _db.SaveChanges(); }
+            EnsureParticipantRow(targetUserId, eventId);
             return;
         }
         _db.EventMembers.Add(new EventMember { EventId = eventId, UserId = targetUserId, Role = "participant", JoinedAtUtc = DateTime.UtcNow, Pending = false });
         _db.SaveChanges();
+        EnsureParticipantRow(targetUserId, eventId);
+    }
+
+    /// <summary>Принявший приглашение сам оказывается в списке участников:
+    /// строка с суммой 0, имя — снимок из профиля. Дубликат не создаётся
+    /// (если гостя уже добавили как участника — строка остаётся с его суммой);
+    /// при лимите 100 участников строка не добавляется — доступ есть, состав не растёт.</summary>
+    private void EnsureParticipantRow(Guid userId, Guid eventId)
+    {
+        if (_db.EventParticipants.Any(p => p.EventId == eventId && p.UserId == userId))
+        {
+            return;
+        }
+        if (_db.EventParticipants.Count(p => p.EventId == eventId) >= ParticipantInput.MaxParticipants)
+        {
+            return;
+        }
+
+        var user = _db.Users.Find(userId);
+        var name = (user?.DisplayName ?? string.Empty).Trim();
+        var maxPosition = _db.EventParticipants
+            .Where(p => p.EventId == eventId)
+            .Max(p => (int?)p.Position) ?? -1;
+
+        _db.EventParticipants.Add(new EventParticipant
+        {
+            EventId = eventId,
+            UserId = userId,
+            Name = name.Length >= 1 ? name : "Пользователь",
+            PaidAmount = 0,
+            NoShare = false,
+            Role = "participant",
+            Position = maxPosition + 1,
+        });
+        _db.SaveChanges();
+        Touch(eventId);
     }
 
     /// <summary>Отозвать своё вступление (покинуть мероприятие); onlyPending=true — только строку-приглашение (decline не выгоняет действующего члена).</summary>

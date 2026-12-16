@@ -450,18 +450,20 @@ public sealed class CollaborationApiTests : IDisposable
     }
 
     /// <summary>Уже принятое членству приглашение не нужно: invited=false,
-    /// строка участника при этом всё равно создаётся.</summary>
+    /// строка участника при этом всё равно создаётся. Доступ выдаётся сразу
+    /// (POST /members), поэтому автоматической строки от accept нет.</summary>
     [Fact]
     public async Task AddFriendAsParticipant_MemberAlreadyHasAccess_NoInvite()
     {
         var petrov = PetrovId();
+        using var petrovClient = PetrovClientLike("CODE_PETROV");
+        await MakeFriendsAsync(petrovClient, petrov);
+
         var ev = await CreateEventAsync("Мероприятие с доступом");
 
-        // Друг уже имеет доступ (принял приглашение по шарингу).
-        Assert.Equal(HttpStatusCode.OK, (await _ivan.PostAsJsonAsync($"/api/events/{ev}/share",
-            new { email = "petrov@example.com", role = "editor" })).StatusCode);
-        using var petrovClient = PetrovClientLike("CODE_PETROV");
-        Assert.Equal(HttpStatusCode.OK, (await petrovClient.PostAsync($"/api/events/{ev}/share/accept", null)).StatusCode);
+        // Доступ выдан немедленно (панель «Друзья» → «+участник»), приглашения нет.
+        Assert.Equal(HttpStatusCode.OK, (await _ivan.PostAsJsonAsync($"/api/events/{ev}/members",
+            new { userId = petrov, role = "editor" })).StatusCode);
 
         var add = await _ivan.PostAsJsonAsync($"/api/events/{ev}/participants", new
         {
@@ -570,5 +572,70 @@ public sealed class CollaborationApiTests : IDisposable
         using var guestDoc = System.Text.Json.JsonDocument.Parse(await guestResp.Content.ReadAsStringAsync());
         Assert.Equal(_ivanId.ToString(), guestDoc.RootElement.GetProperty("event").GetProperty("ownerUserId").GetString());
         Assert.Equal(petrov.ToString(), guestDoc.RootElement.GetProperty("myUserId").GetString());
+    }
+
+    /// <summary>Принявший приглашение сам появляется в списке участников:
+    /// строка с суммой 0 и именем из профиля (доступ по ссылке ≠ ручное добавление).</summary>
+    [Fact]
+    public async Task AcceptShare_CreatesParticipantRowAutomatically()
+    {
+        var petrov = PetrovId();
+        var ev = await CreateEventAsync("Расчёт по ссылке");
+
+        Assert.Equal(HttpStatusCode.OK, (await _ivan.PostAsJsonAsync($"/api/events/{ev}/share",
+            new { email = "petrov@example.com", role = "viewer" })).StatusCode);
+
+        using var petrovClient = PetrovClientLike("CODE_PETROV");
+        Assert.Equal(HttpStatusCode.OK, (await petrovClient.PostAsync($"/api/events/{ev}/share/accept", null)).StatusCode);
+
+        var row = Assert.Single(await ParticipantsAsync(_ivan, ev), p => p.UserId == petrov);
+        Assert.Equal("Петро Петинов", row.Name);
+        Assert.Equal(0, row.PaidAmount);
+        Assert.False(row.NoShare);
+    }
+
+    /// <summary>Если гостя уже добавили участником с суммой — accept не создаёт
+    /// дубликат и не затирает сумму.</summary>
+    [Fact]
+    public async Task AcceptShare_DoesNotDuplicateExistingParticipantRow()
+    {
+        var petrov = PetrovId();
+        using var petrovClient = PetrovClientLike("CODE_PETROV");
+        await MakeFriendsAsync(petrovClient, petrov);
+
+        var ev = await CreateEventAsync("Сумма сохраняется");
+        var add = await _ivan.PostAsJsonAsync($"/api/events/{ev}/participants", new
+        {
+            name = "Петро Петинов", paidAmount = 400, role = "participant", userId = petrov, inviteRole = "viewer",
+        });
+        Assert.Equal(HttpStatusCode.Created, add.StatusCode);
+
+        Assert.Equal(HttpStatusCode.OK, (await petrovClient.PostAsync($"/api/events/{ev}/share/accept", null)).StatusCode);
+
+        var row = Assert.Single(await ParticipantsAsync(_ivan, ev), p => p.UserId == petrov);
+        Assert.Equal(400, row.PaidAmount);
+    }
+
+    /// <summary>После accept строка уже есть: повторное «добавить» того же
+    /// пользователя — 400 (дубль запрещён), сумму меняют через PATCH.</summary>
+    [Fact]
+    public async Task AfterAccept_RepeatAddIsDuplicate()
+    {
+        var petrov = PetrovId();
+        var ev = await CreateEventAsync("Повторное добавление");
+
+        Assert.Equal(HttpStatusCode.OK, (await _ivan.PostAsJsonAsync($"/api/events/{ev}/share",
+            new { email = "petrov@example.com", role = "viewer" })).StatusCode);
+        using var petrovClient = PetrovClientLike("CODE_PETROV");
+        Assert.Equal(HttpStatusCode.OK, (await petrovClient.PostAsync($"/api/events/{ev}/share/accept", null)).StatusCode);
+
+        var dup = await _ivan.PostAsJsonAsync($"/api/events/{ev}/participants", new
+        {
+            name = "Петро Петинов", paidAmount = 250, role = "participant", userId = petrov,
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, dup.StatusCode);
+
+        var mine = await ParticipantsAsync(_ivan, ev);
+        Assert.Single(mine, p => p.UserId == petrov && p.PaidAmount == 0);
     }
 }
