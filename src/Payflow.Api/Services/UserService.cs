@@ -18,7 +18,28 @@ public sealed class UserService
         _db = db;
     }
 
-        /// <summary>Поиск людей для панели «Друзья»: все зарегистрированные (имя/ник/email), кроме себя; друзья первыми.</summary>
+    /// <summary>
+    /// Кандидаты поиска. SQLite-овский LOWER()/LIKE регистронезависимы только для ASCII,
+    /// поэтому кириллица («Иван» vs «иван») сравнивается в памяти — OrdinalIgnoreCase.
+    /// Лимит ограничен, чтобы не тянуть всю таблицу при большом числе пользователей.
+    /// </summary>
+    private const int SearchCandidateLimit = 5000;
+
+    private async Task<List<UserCandidate>> CandidatesAsync(Guid excludeUserId)
+    {
+        var rows = await _db.Users
+            .Where(u => u.Id != excludeUserId)
+            .OrderBy(u => u.Id)
+            .Take(SearchCandidateLimit)
+            .Select(u => new { u.Id, u.DisplayName })
+            .ToListAsync();
+        return rows.Select(r => new UserCandidate(r.Id, r.DisplayName)).ToList();
+    }
+
+    private sealed record UserCandidate(Guid Id, string DisplayName);
+
+        /// <summary>Поиск людей для панели «Друзья»: все зарегистрированные (по имени, без учёта
+        /// регистра), кроме себя; сначала совпадения с начала имени и друзья, затем по имени.</summary>
     public async Task<IReadOnlyList<UserSearchDto>> SearchPeopleAsync(string? q, Guid excludeUserId)
     {
         var normalized = (q ?? string.Empty).Trim();
@@ -27,27 +48,26 @@ public sealed class UserService
             return Array.Empty<UserSearchDto>();
         }
 
-        var like = "%" + normalized.Replace("[", "[[]") + "%";
-        var candidates = await _db.Users
-            .Where(u => u.Id != excludeUserId)
-            .Where(u => EF.Functions.Like(u.DisplayName, like))
-            .Take(20)
-            .ToListAsync();
+        var candidates = await CandidatesAsync(excludeUserId);
+        var matches = candidates
+            .Where(u => u.DisplayName.Contains(normalized, StringComparison.OrdinalIgnoreCase))
+            .ToList();
 
         var friendIds = new HashSet<Guid>(
             _db.Friends.Where(f => f.UserId == excludeUserId || f.FriendUserId == excludeUserId)
                 .Select(f => f.UserId == excludeUserId ? f.FriendUserId : f.UserId));
 
-        return candidates
-            .OrderByDescending(u => friendIds.Contains(u.Id))
-            .ThenBy(u => u.DisplayName)
+        return matches
+            .OrderByDescending(u => u.DisplayName.StartsWith(normalized, StringComparison.OrdinalIgnoreCase))
+            .ThenByDescending(u => friendIds.Contains(u.Id))
+            .ThenBy(u => u.DisplayName, StringComparer.OrdinalIgnoreCase)
             .Take(10)
             .Select(u => new UserSearchDto(u.Id, u.DisplayName, ""))
             .ToList();
     }
 
-    /// <summary>Найти пользователя по email (запрос дружбы по email). null — не найден или это я.</summary>
-    /// <summary>Найти id пользователя по тексту (email/имя) для запроса дружбы. null — не найден/это я.</summary>
+    /// <summary>Найти id пользователя по тексту (имя, без учёта регистра) для запроса дружбы.
+    /// null — не найден/это я. Приоритет: точное совпадение → с начала имени → подстрока.</summary>
     public async Task<Guid?> FindUserIdByTextAsync(string? text, Guid excludeUserId)
     {
         if (string.IsNullOrWhiteSpace(text) || text.Length > 200)
@@ -56,33 +76,45 @@ public sealed class UserService
         }
 
         var trimmed = text.Trim();
-        var exact = await _db.Users
-            .Where(u => u.Id != excludeUserId && u.DisplayName == trimmed)
-            .Select(u => (Guid?)u.Id)
-            .FirstOrDefaultAsync();
+        var candidates = await CandidatesAsync(excludeUserId);
+
+        var exact = candidates.FirstOrDefault(u => string.Equals(u.DisplayName, trimmed, StringComparison.OrdinalIgnoreCase));
         if (exact is not null)
         {
-            return exact;
+            return exact.Id;
         }
 
-        return await _db.Users
-            .Where(u => u.Id != excludeUserId && u.DisplayName.Contains(trimmed))
-            .Select(u => (Guid?)u.Id)
-            .FirstOrDefaultAsync();
+        var prefix = candidates.FirstOrDefault(u => u.DisplayName.StartsWith(trimmed, StringComparison.OrdinalIgnoreCase));
+        if (prefix is not null)
+        {
+            return prefix.Id;
+        }
+
+        var contains = candidates.FirstOrDefault(u => u.DisplayName.Contains(trimmed, StringComparison.OrdinalIgnoreCase));
+        return contains?.Id;
     }
 
-    /// <summary>Найти пользователя по subject/provider «yandex» (login_subject) или отображаемому имени/id; null если не найден.</summary>
+    /// <summary>Найти пользователя по имени (без учёта регистра), provider-id или GUID; null если не найден.
+    /// Примечание: email в БД не хранится (ExternalLogins — только provider/providerUserId),
+    /// поэтому поле payload «email» здесь сопоставляется с именем.</summary>
     public UserLookup? GetByEmailOrDisplay(string query)
     {
         var q = (query ?? string.Empty).Trim();
         if (q.Length == 0) return null;
-        var lower = q.ToLowerInvariant();
+
         Guid gid = Guid.Empty;
         var isGuid = Guid.TryParse(q, out gid);
-        var byName = _db.Users
-            .Where(u => u.DisplayName.ToLower() == lower || (isGuid && u.Id == gid))
-            .Select(u => new UserLookup(u.Id, u.DisplayName)).FirstOrDefault();
-        if (byName is not null) return byName;
+
+        var users = _db.Users
+            .OrderBy(u => u.Id)
+            .Take(SearchCandidateLimit)
+            .Select(u => new { u.Id, u.DisplayName })
+            .ToList();
+
+        var byName = users.FirstOrDefault(u =>
+            string.Equals(u.DisplayName, q, StringComparison.OrdinalIgnoreCase) || (isGuid && u.Id == gid));
+        if (byName is not null) return new UserLookup(byName.Id, byName.DisplayName);
+
         var login = _db.ExternalLogins.Where(l => l.ProviderUserId == q).FirstOrDefault();
         if (login is not null)
         {

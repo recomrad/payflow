@@ -185,4 +185,57 @@ public sealed class CollaborationApiTests : IDisposable
 
     private HttpClient PetrovClientLike(string code) =>
         PayflowTestApp.AuthenticatedClient(_factory, PayflowTestApp.LoginAsync(_factory, code).GetAwaiter().GetResult());
+
+    /// <summary>Поиск нечувствителен к регистру, включая кириллицу (SQLite LOWER/LIKE
+    /// регистронезависимы только для ASCII — сравнение делается в памяти).</summary>
+    [Fact]
+    public async Task SearchUsers_CaseInsensitive_Cyrillic()
+    {
+        var petrov = PetrovId();
+        var userA = UserId("CODE_USER_A"); // регистрируем, иначе пользователя нет в БД
+
+        var lower = await _ivan.GetFromJsonAsync<List<UserSearchDto>>("/api/users?q=пЕТИНОВ");
+        Assert.NotNull(lower);
+        Assert.Contains(lower, u => u.UserId == petrov);
+
+        var upper = await _ivan.GetFromJsonAsync<List<UserSearchDto>>("/api/users?q=ПЕТРО");
+        Assert.NotNull(upper);
+        Assert.Contains(upper, u => u.UserId == petrov);
+
+        var mixed = await _ivan.GetFromJsonAsync<List<UserSearchDto>>("/api/users?q=тЕСТ%20а");
+        Assert.NotNull(mixed);
+        Assert.Contains(mixed, u => u.UserId == userA);
+    }
+
+    /// <summary>Запрос дружбы по тексту имени без учёта регистра.</summary>
+    [Fact]
+    public async Task FriendRequestByText_CaseInsensitive()
+    {
+        var petrov = PetrovId();
+
+        var r = await _ivan.PostAsJsonAsync("/api/friends/request", new AddFriendPayload { Email = "пЕТРО Петинов" });
+        Assert.Equal(HttpStatusCode.OK, r.StatusCode);
+
+        Assert.Contains((await GetFriends(_ivan)).Outgoing, o => o.ToUserId == petrov);
+    }
+
+    /// <summary>Шаринг по имени без учёта регистра (поле payload — email, сопоставляется с именем).</summary>
+    [Fact]
+    public async Task ShareEvent_ByDisplayName_CaseInsensitive()
+    {
+        var petrov = PetrovId(); // регистрируем до шаринга, иначе пользователя нет в БД
+
+        var cr = await _ivan.PostAsJsonAsync("/api/events", new { name = "Шаринг без регистра" });
+        Assert.Equal(HttpStatusCode.Created, cr.StatusCode);
+        var evId = System.Text.Json.JsonDocument.Parse(await cr.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("id").GetString();
+
+        var share = await _ivan.PostAsJsonAsync("/api/events/" + evId + "/share",
+            new { email = "пЕТРО Петинов", role = "editor" });
+        Assert.Equal(HttpStatusCode.OK, share.StatusCode);
+
+        var members = await _ivan.GetFromJsonAsync<List<EventMemberDto>>("/api/events/" + evId + "/members");
+        Assert.NotNull(members);
+        Assert.Contains(members, m => m.UserId == petrov && m.Pending);
+    }
 }
