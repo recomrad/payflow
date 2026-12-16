@@ -530,8 +530,8 @@ function renderEditForm(li, p) {
     nameInput.type = "text";
     nameInput.maxLength = MAX_NAME;
     nameInput.value = p.name;
-    nameInput.className = "edit-input";
-    nameInput.style.flex = "1 1 120px";
+    nameInput.className = "edit-input edit-name";
+    nameInput.setAttribute("aria-label", "Имя участника");
 
     const amountInput = document.createElement("input");
     amountInput.type = "number";
@@ -539,17 +539,22 @@ function renderEditForm(li, p) {
     amountInput.max = String(MAX_AMOUNT);
     amountInput.step = "1";
     amountInput.value = String(p.paidAmount);
-    amountInput.style.flex = "0 1 130px";
+    amountInput.className = "edit-input edit-amount";
+    amountInput.setAttribute("aria-label", "Внёс, ₽");
 
+    // Чекбокс и подпись — один <label> на отдельной строке: раньше галочка
+    // и текст были соседями в flex-строке и при переносе разъезжались.
+    const noshareLabel = document.createElement("label");
+    noshareLabel.className = "edit-noshare";
     const noshare = document.createElement("input");
     noshare.type = "checkbox";
     noshare.checked = p.noShare;
-
-    const label = document.createElement("span");
-    label.textContent = "не скидывается";
+    const noshareText = document.createElement("span");
+    noshareText.textContent = "Не скидывается";
+    noshareLabel.append(noshare, noshareText);
 
     const err = document.createElement("p");
-    err.className = "error";
+    err.className = "error edit-error";
     err.hidden = true;
 
     const save = document.createElement("button");
@@ -559,6 +564,10 @@ function renderEditForm(li, p) {
     const cancel = document.createElement("button");
     cancel.className = "btn small";
     cancel.textContent = "Отмена";
+
+    const actions = document.createElement("span");
+    actions.className = "edit-actions";
+    actions.append(save, cancel);
 
     save.addEventListener("click", async () => {
         const nameErr = validateName(nameInput.value);
@@ -598,7 +607,7 @@ function renderEditForm(li, p) {
 
     cancel.addEventListener("click", () => renderList());
 
-    li.append(nameInput, amountInput, noshare, label, save, cancel, err);
+    li.append(nameInput, amountInput, noshareLabel, err, actions);
     nameInput.focus();
 }
 

@@ -183,7 +183,9 @@ body {
     display: flex;
     flex-wrap: wrap;
     gap: 10px;
-    align-items: center;
+    /* У полей подпись сверху, поэтому выравниваем по низу строки: галочка
+       и кнопки встают на уровень полей ввода, а не «плавают» по центру. */
+    align-items: flex-end;
 }
 
 .field {
@@ -212,7 +214,17 @@ body {
         align-items: center;
         gap: 6px;
         color: var(--text);
-        flex: 1 1 auto;
+        flex: 0 0 auto;
+        /* Высота поля ввода: галочка центрируется по нему, а не по строке формы. */
+        height: 36px;
+    }
+
+    .field.checkbox input[type="checkbox"] {
+        width: 15px;
+        height: 15px;
+        margin: 0;
+        accent-color: var(--accent);
+        cursor: pointer;
     }
 
 input:focus, select:focus, button:focus {
@@ -449,15 +461,61 @@ td.zero {
     .layout {
         grid-template-columns: 1fr;
     }
+}
 
-    .add-form {
-        align-items: flex-end;
-    }
+/* ---- Строка редактирования участника ----
+   Поля получают тот же стиль, что и в форме добавления (раньше у них не было
+   ни класса со стилями, ни рамок — только нативный вид браузера), галочка
+   и кнопки выносятся на отдельные строки. */
+.participant.editing {
+    align-items: center;
+}
 
-    .field.checkbox {
-        height: 35px;
-        flex: inherit;
-    }
+.edit-input {
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    font-size: 1rem;
+    color: var(--text);
+    background: var(--card);
+    min-width: 0;
+}
+
+.edit-name {
+    flex: 1 1 160px;
+}
+
+.edit-amount {
+    flex: 0 1 130px;
+}
+
+.edit-noshare {
+    flex: 1 1 100%;          /* отдельная строка: галочка не отрывается от подписи */
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.9rem;
+    color: var(--muted);
+    cursor: pointer;
+    user-select: none;
+}
+
+.edit-noshare input[type="checkbox"] {
+    width: 15px;
+    height: 15px;
+    margin: 0;
+    accent-color: var(--accent);
+}
+
+.edit-error {
+    flex: 1 1 100%;
+    margin: 0;
+}
+
+.edit-actions {
+    flex: 1 1 100%;
+    display: flex;
+    gap: 8px;
 }
 
 /* ---- Подсказки имён из друзей в поле «Имя» (выпадающий список совпадений) ---- */
