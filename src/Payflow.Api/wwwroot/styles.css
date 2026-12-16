@@ -80,34 +80,74 @@ body {
     gap: 8px;
 }
 
-.event-name-form {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 10px;
-    margin-top: 12px;
+/* Модальное окно названия мероприятия: по центру на широких экранах,
+   нижний лист на узких (как панель «Друзья»). */
+.pf-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(16, 24, 40, .35);
+    z-index: 60;
 }
 
-    .event-name-label {
-        flex-basis: 100%;
-        margin: 0;
-        font-size: 0.85rem;
-        color: var(--muted);
-    }
+.pf-modal {
+    position: fixed;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    z-index: 61;
+    width: min(420px, calc(100vw - 24px));
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 18px;
+    box-shadow: 0 18px 50px rgba(15, 23, 42, .25);
+}
 
-    .event-name-form input[type="text"] {
-        flex: 1 1 220px;
-        padding: 8px 10px;
-        border: 1px solid var(--border);
-        border-radius: 8px;
-        font-size: 1rem;
-        color: var(--text);
-    }
+.pf-modal h3 {
+    margin: 0 0 12px;
+    font-size: 1.05rem;
+}
 
-    .event-name-form .error {
-        flex-basis: 100%;
-        margin: 0;
+.pf-modal-label {
+    display: block;
+    margin-bottom: 6px;
+    font-size: 0.85rem;
+    color: var(--muted);
+}
+
+.pf-modal input[type="text"] {
+    width: 100%;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    font-size: 1rem;
+    color: var(--text);
+}
+
+.pf-modal .error {
+    margin: 8px 0 0;
+}
+
+.pf-modal-actions {
+    display: flex;
+    gap: 8px;
+    justify-content: flex-end;
+    margin-top: 14px;
+}
+
+@media (max-width: 719px) {
+    .pf-modal {
+        left: 0;
+        right: 0;
+        top: auto;
+        bottom: 0;
+        transform: none;
+        width: 100%;
+        max-height: 80vh;
+        overflow: auto;
+        border-radius: 14px 14px 0 0;
     }
+}
 
 .card {
     background: var(--card);

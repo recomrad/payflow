@@ -101,7 +101,7 @@ let events = [];            // мероприятия (локальные или
 let currentEventId = null;  // id активного мероприятия
 let participants = [];      // участники активного мероприятия
 let maxParticipants = 100;
-// Кто есть кто в списке участников: id владельца мероприятия и мой id.
+// Кто есть кто в списке участников: id автора мероприятия и мой id.
 // Приходят с ответом /participants — поэтому «вы» видит свою строку любой ролью.
 let eventOwnerUserId = null;
 let myUserIdFromServer = null;
@@ -247,10 +247,10 @@ function renderEventSelect() {
     for (const ev of events) {
         const opt = document.createElement("option");
         opt.value = ev.id;
-        // Различие: своё мероприятие (я хозяин) или чужое, где я в гостях.
+        // Различие: я автор мероприятия или приглашённый участник.
         const role = ev.myRole || null;
-        opt.textContent = role === "owner" ? `${ev.name} — моё`
-            : (role ? `${ev.name} — гость` : ev.name);
+        opt.textContent = role === "owner" ? `${ev.name} — автор`
+            : (role ? `${ev.name} — участник` : ev.name);
         sel.appendChild(opt);
     }
     if (currentEventId && getEvent(currentEventId)) {
@@ -259,8 +259,9 @@ function renderEventSelect() {
     updateEventActions();
 }
 
-// Кнопки имени/удаления имеют смысл только для владельца: у гостевого
-// мероприятия сервер ответит 404, поэтому кнопки скрываем и объясняем почему.
+// Кнопки имени/удаления имеют смысл только для автора: у мероприятия,
+// где я приглашённый участник, сервер ответит 404, поэтому кнопки скрываем
+// и объясняем, что доступно вместо них.
 // В локальном режиме аккаунта нет — все мероприятия «мои».
 function updateEventActions() {
     const ev = getCurrentEvent();
@@ -269,9 +270,15 @@ function updateEventActions() {
 
     $("#event-rename-btn").hidden = !isOwner;
     $("#event-delete-btn").hidden = !isOwner;
-    show($("#event-role-hint"), isOwner
-        ? ""
-        : "Гостевое мероприятие: только просмотр. Переименование и удаление доступны владельцу.");
+
+    if (isOwner) {
+        show($("#event-role-hint"), "");
+        return;
+    }
+    // Редактор меняет состав, зритель — только смотрит: текст разный.
+    show($("#event-role-hint"), eventCanEdit
+        ? "Вы участник мероприятия: состав можно менять, переименование и удаление — только автору."
+        : "Мероприятие, где вы участник: только просмотр. Переименование и удаление доступны автору.");
 }
 
 async function listEventsServer() {
@@ -360,46 +367,46 @@ async function deleteEvent(id) {
     }
 }
 
-// Панель «название»: одна форма на создание и переименование, но подпись
-// и кнопка зависят от действия — состояние панели всегда однозначно.
+// Название мероприятия задаётся в модальном окне: оно открывается только
+// по «Новое»/«Переименовать», поэтому поле имени не выглядит доступным,
+// когда действия нет (инлайн-строка убрана совсем).
 let eventNameAction = null; // "create" | "rename" | null
 let eventNameTargetId = null;
 
-function showEventNameForm(action, targetId, preset) {
+function openEventNameModal(action, targetId, preset) {
     eventNameAction = action;
     eventNameTargetId = targetId || null;
-    const input = $("#event-name-input");
+    const input = $("#event-modal-input");
     input.value = preset || "";
-    if (action === "rename") {
-        $("#event-name-label").textContent = "Новое название мероприятия:";
-        $("#event-name-submit").textContent = "Сохранить";
-    } else {
-        $("#event-name-label").textContent = "Название (необязательно):";
-        $("#event-name-submit").textContent = "Создать";
-    }
-    $("#event-name-form").hidden = false;
-    show($("#event-error"), "");
+    $("#event-modal-title").textContent = action === "rename"
+        ? "Переименовать мероприятие"
+        : "Новое мероприятие";
+    $("#event-modal-submit").textContent = action === "rename" ? "Сохранить" : "Создать";
+    show($("#event-modal-error"), "");
+    $("#event-modal-backdrop").hidden = false;
+    $("#event-modal").hidden = false;
     input.focus();
     // При переименовании старое название выбрано целиком: новый текст
     // просто заменяет его, не смешиваясь со старым.
     input.select();
 }
 
-function hideEventNameForm() {
+function closeEventNameModal() {
     eventNameAction = null;
     eventNameTargetId = null;
-    $("#event-name-form").hidden = true;
-    // Поле чистим: чтобы при следующем открытии в нём не оставался
-    // текст от прошлой операции (заводило в заблуждение).
-    $("#event-name-input").value = "";
-    show($("#event-error"), "");
+    $("#event-modal").hidden = true;
+    $("#event-modal-backdrop").hidden = true;
+    // Поле чистим: чтобы при следующем открытии не оставался текст
+    // от прошлой операции (заводило в заблуждение).
+    $("#event-modal-input").value = "";
+    show($("#event-modal-error"), "");
 }
 
 async function switchEvent(id) {
     if (id === currentEventId) return;
-    // форму имени закрываем: она привязана к предыдущему мероприятию,
+    // окно названия закрываем: оно привязано к предыдущему мероприятию,
     // иначе «Переименовать» выглядит доступным, хотя цель уже другая.
-    hideEventNameForm();
+    closeEventNameModal();
     currentEventId = id;
     if (dataMode === "local") writeLocalState();
     await loadCurrentEventData();
@@ -449,7 +456,7 @@ function renderList() {
         }
 
         // Кто в списке: «вы» — своя строка (видна каждому зрителю/гостю),
-        // «хозяин» — владелец мероприятия, «друг» — привязанный гость.
+        // «автор» — создатель мероприятия, «друг» — привязанный участник.
         const isMe = !!p.userId && !!myUserIdFromServer && p.userId === myUserIdFromServer;
         const isOwner = !!p.userId && !!eventOwnerUserId && p.userId === eventOwnerUserId;
 
@@ -464,15 +471,15 @@ function renderList() {
         if (isOwner) {
             const owner = document.createElement("span");
             owner.className = "badge owner";
-            owner.textContent = "хозяин";
-            owner.title = "Владелец мероприятия";
+            owner.textContent = "автор";
+            owner.title = "Автор мероприятия (создал его)";
             li.appendChild(owner);
         }
         if (p.userId && !isMe && !isOwner) {
             const link = document.createElement("span");
             link.className = "badge linked";
             link.textContent = "друг";
-            link.title = "Привязан к аккаунту (гость мероприятия)";
+            link.title = "Привязан к аккаунту: это ваш друг в списке участников";
             li.appendChild(link);
         }
 
@@ -1039,15 +1046,15 @@ $("#event-select").addEventListener("change", async (e) => {
     }
 });
 
-$("#event-new-btn").addEventListener("click", () => showEventNameForm("create", null, ""));
+$("#event-new-btn").addEventListener("click", () => openEventNameModal("create", null, ""));
 
 $("#event-rename-btn").addEventListener("click", () => {
     const ev = getCurrentEvent();
     if (!ev) return;
-    // Кнопка скрыта у гостевого мероприятия, но проверку дублируем:
-    // сервер всё равно ответит 404, лучше не открывать форму.
+    // Кнопка скрыта у мероприятия, где я участник, но проверку дублируем:
+    // сервер всё равно ответит 404, лучше не открывать окно.
     if (ev.myRole && ev.myRole !== "owner") return;
-    showEventNameForm("rename", ev.id, ev.name);
+    openEventNameModal("rename", ev.id, ev.name);
 });
 
 $("#event-delete-btn").addEventListener("click", async () => {
@@ -1062,20 +1069,21 @@ $("#event-delete-btn").addEventListener("click", async () => {
     }
 });
 
-$("#event-name-cancel").addEventListener("click", hideEventNameForm);
+$("#event-modal-cancel").addEventListener("click", closeEventNameModal);
+$("#event-modal-backdrop").addEventListener("click", closeEventNameModal);
 
-$("#event-name-form").addEventListener("submit", async (e) => {
+$("#event-modal-form").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const name = $("#event-name-input").value.trim();
+    const name = $("#event-modal-input").value.trim();
     // Переименование в пустое имя запрещено: раньше пустое поле
     // молча превращалось в «Мероприятие» и выглядело как
     // «название не сохранилось».
     if (eventNameAction === "rename" && name.length === 0) {
-        show($("#event-error"), "Введите название: переименование в пустое имя запрещено.");
+        show($("#event-modal-error"), "Введите название: переименование в пустое имя запрещено.");
         return;
     }
     const err = validateEventName(name);
-    show($("#event-error"), err);
+    show($("#event-modal-error"), err);
     if (err) return;
 
     try {
@@ -1084,10 +1092,10 @@ $("#event-name-form").addEventListener("submit", async (e) => {
         } else if (eventNameAction === "rename") {
             await renameEvent(eventNameTargetId, name);
         }
-        hideEventNameForm();
+        closeEventNameModal();
         await afterEventListChanged();
     } catch (e2) {
-        show($("#event-error"), e2.message);
+        show($("#event-modal-error"), e2.message);
     }
 });
 
@@ -1130,7 +1138,7 @@ function updateEditAvailability() {
     $("#add-form").hidden = !canEdit;
     show($("#view-only-hint"), canEdit
         ? ""
-        : "Мероприятие только для просмотра: состав меняет владелец или редактор.");
+        : "Мероприятие только для просмотра: состав меняет автор или редактор.");
 }
 
 // Автоматический пересчёт: после каждого добавления/удаления/изменения
@@ -1223,6 +1231,12 @@ const friendsBackdrop = $("#friends-backdrop");
 if (friendsBackdrop) friendsBackdrop.addEventListener("click", () => setFriendsPanelVisible(false));
 document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;
+    // Модалка названия приоритетнее панели «Друзья»: закрываем ту, что сверху.
+    const modal = $("#event-modal");
+    if (modal && modal.hidden === false) {
+        closeEventNameModal();
+        return;
+    }
     const panel = $("#friends-panel");
     if (panel && panel.hidden === false) setFriendsPanelVisible(false);
 });
