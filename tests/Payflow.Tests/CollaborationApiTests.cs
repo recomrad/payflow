@@ -497,34 +497,37 @@ public sealed class CollaborationApiTests : IDisposable
         return rows;
     }
 
-    /// <summary>«Добавить себя»: своя привязанная строка создаётся с суммой из
-    /// запроса, приглашение себе не отправляется, повторная привязка — 400.</summary>
+    /// <summary>Автор мероприятия уже в списке (строка создаётся автоматически
+    /// при создании), поэтому ручное «добавить себя» — дубль (400); приглашение
+    /// себе не отправляется; свой взнос вносят через PATCH.</summary>
     [Fact]
     public async Task AddSelf_AsParticipant_NoSelfInvite_NoDuplicates()
     {
         var ev = await CreateEventAsync("Своё мероприятие");
 
-        var add = await _ivan.PostAsJsonAsync($"/api/events/{ev}/participants", new
-        {
-            name = "Иван Иванов", paidAmount = 700, role = "participant", userId = _ivanId,
-        });
-        Assert.Equal(HttpStatusCode.Created, add.StatusCode);
-
-        using var body = System.Text.Json.JsonDocument.Parse(await add.Content.ReadAsStringAsync());
-        Assert.False(body.RootElement.GetProperty("invited").GetBoolean());
-        Assert.Equal(_ivanId.ToString(), body.RootElement.GetProperty("userId").GetString());
-        // Имя — снимок из профиля, а не текст из запроса.
-        Assert.Equal("Иван Иванов", body.RootElement.GetProperty("name").GetString());
-
-        // Себе приглашение не нужно: список ожидающих пуст.
-        using var pending = System.Text.Json.JsonDocument.Parse(await _ivan.GetStringAsync("/api/events/mine/pending"));
-        Assert.Equal(0, pending.RootElement.GetArrayLength());
-
+        // Автор уже в списке (строка создаётся при создании мероприятия),
+        // поэтому ручное «добавить себя» — дубль.
         var dup = await _ivan.PostAsJsonAsync($"/api/events/{ev}/participants", new
         {
             name = "Иван Иванов", paidAmount = 0, role = "participant", userId = _ivanId,
         });
         Assert.Equal(HttpStatusCode.BadRequest, dup.StatusCode);
+
+        // Себе приглашение не нужно: список ожидающих пуст.
+        using var pending = System.Text.Json.JsonDocument.Parse(await _ivan.GetStringAsync("/api/events/mine/pending"));
+        Assert.Equal(0, pending.RootElement.GetArrayLength());
+
+        var row = Assert.Single(await ParticipantsAsync(_ivan, ev), p => p.UserId == _ivanId);
+        // Имя — снимок из профиля, а не текст из запроса.
+        Assert.Equal("Иван Иванов", row.Name);
+        Assert.Equal(0, row.PaidAmount);
+
+        // Свой взнос автор вносит через «Изменить» (PATCH), а не повторным добавлением.
+        var patch = await _ivan.PatchAsJsonAsync($"/api/events/{ev}/participants/{row.Id}", new
+        {
+            name = "Иван Иванов", paidAmount = 700, noShare = false, role = "participant",
+        });
+        Assert.Equal(HttpStatusCode.OK, patch.StatusCode);
 
         Assert.Single(await ParticipantsAsync(_ivan, ev), p => p.UserId == _ivanId && p.PaidAmount == 700);
     }
@@ -614,6 +617,43 @@ public sealed class CollaborationApiTests : IDisposable
 
         var row = Assert.Single(await ParticipantsAsync(_ivan, ev), p => p.UserId == petrov);
         Assert.Equal(400, row.PaidAmount);
+    }
+
+    /// <summary>Создание мероприятия сразу добавляет автора участником
+    /// (сумма 0, имя — снимок профиля) и отвечает myRole=owner: у EventDto
+    /// по умолчанию viewer, и фронт подписывал только что созданное
+    /// мероприятие как «участник».</summary>
+    [Fact]
+    public async Task CreateEvent_AutoAddsAuthor_AsParticipant()
+    {
+        var cr = await _ivan.PostAsJsonAsync("/api/events", new { name = "Новый расчёт" });
+        Assert.Equal(HttpStatusCode.Created, cr.StatusCode);
+
+        using var body = System.Text.Json.JsonDocument.Parse(await cr.Content.ReadAsStringAsync());
+        Assert.Equal("owner", body.RootElement.GetProperty("myRole").GetString());
+        Assert.Equal(1, body.RootElement.GetProperty("participantCount").GetInt32());
+
+        var ev = Guid.Parse(body.RootElement.GetProperty("id").GetString()!);
+        var row = Assert.Single(await ParticipantsAsync(_ivan, ev), p => p.UserId == _ivanId);
+        Assert.Equal(0, row.PaidAmount);
+        Assert.False(row.NoShare);
+        Assert.Equal("Иван Иванов", row.Name);
+    }
+
+    /// <summary>Переименование отвечает myRole=owner и текущим счётчиком
+    /// участников — иначе список мероприятий показывал своё мероприятие
+    /// как «участник» после переименования.</summary>
+    [Fact]
+    public async Task Rename_KeepsOwnerRoleAndCount()
+    {
+        var ev = await CreateEventAsync("Старое имя");
+        var rn = await _ivan.PatchAsJsonAsync($"/api/events/{ev}", new { name = "Новое имя" });
+        Assert.Equal(HttpStatusCode.OK, rn.StatusCode);
+
+        using var body = System.Text.Json.JsonDocument.Parse(await rn.Content.ReadAsStringAsync());
+        Assert.Equal("Новое имя", body.RootElement.GetProperty("name").GetString());
+        Assert.Equal("owner", body.RootElement.GetProperty("myRole").GetString());
+        Assert.Equal(1, body.RootElement.GetProperty("participantCount").GetInt32());
     }
 
     /// <summary>После accept строка уже есть: повторное «добавить» того же

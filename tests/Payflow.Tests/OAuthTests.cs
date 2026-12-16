@@ -260,16 +260,16 @@ public sealed class OAuthTests : IDisposable
         var del = await petrov.DeleteAsync($"/api/events/{ivanEventId}/participants/{aId}");
         Assert.Equal(HttpStatusCode.NotFound, del.StatusCode);
 
-        // У Петра есть своё мероприятие, участников в нём нет.
+        // У Петра своё мероприятие; в нём только он сам — автор добавляется автоматически.
         var petrovEvents = JsonDocument.Parse((await (await petrov.GetAsync("/api/events")).Content.ReadAsStringAsync())).RootElement;
         Assert.Equal(1, petrovEvents.GetArrayLength());
         var petrovEventId = petrovEvents[0].GetProperty("id").GetString()!;
         var petrovParts = JsonDocument.Parse((await (await petrov.GetAsync($"/api/events/{petrovEventId}/participants")).Content.ReadAsStringAsync())).RootElement;
-        Assert.Equal(0, petrovParts.GetProperty("count").GetInt32());
+        Assert.Equal(1, petrovParts.GetProperty("count").GetInt32());
 
-        // У Ивана участник на месте.
+        // У Ивана на месте автор + Аня.
         var ivanList = JsonDocument.Parse((await (await ivan.GetAsync($"/api/events/{ivanEventId}/participants")).Content.ReadAsStringAsync())).RootElement;
-        Assert.Equal(1, ivanList.GetProperty("count").GetInt32());
+        Assert.Equal(2, ivanList.GetProperty("count").GetInt32());
     }
 
     [Fact]

@@ -341,13 +341,12 @@ public static class PayflowEndpoints
         // приглашения не удаляет его из списка участников.
         g.MapPost("/events/{eventId:guid}/participants", (IAppScope scope, Guid eventId, EventService events, ParticipantService svc, CreateParticipantPayload payload) =>
         {
-        {
             var deny = events.RequireEditAccess(scope.User.Id, eventId);
             if (deny.HasValue)
             {
                 return Results.Json(new { message = deny.Value.Message }, statusCode: deny.Value.Code);
             }
-        }
+
             var (p, invited) = svc.Create(eventId, payload, scope.User.Id, payload.UserId);
             return Results.Created($"/api/events/{eventId}/participants/{p.Id}",
                 new ParticipantDto(p.Id, p.Name, p.PaidAmount, p.NoShare, p.Position, p.Role, p.UserId, invited));
@@ -355,26 +354,24 @@ public static class PayflowEndpoints
 
         g.MapPatch("/events/{eventId:guid}/participants/{id:guid}", (IAppScope scope, Guid eventId, Guid id, EventService events, ParticipantService svc, UpdateParticipantPayload payload) =>
         {
-        {
             var deny = events.RequireEditAccess(scope.User.Id, eventId);
             if (deny.HasValue)
             {
                 return Results.Json(new { message = deny.Value.Message }, statusCode: deny.Value.Code);
             }
-        }
+
             var p = svc.Update(eventId, id, payload);
             return Results.Ok(new ParticipantDto(p.Id, p.Name, p.PaidAmount, p.NoShare, p.Position, p.Role, p.UserId));
         });
 
         g.MapDelete("/events/{eventId:guid}/participants/{id:guid}", (IAppScope scope, Guid eventId, Guid id, EventService events, ParticipantService svc) =>
         {
-        {
             var deny = events.RequireEditAccess(scope.User.Id, eventId);
             if (deny.HasValue)
             {
                 return Results.Json(new { message = deny.Value.Message }, statusCode: deny.Value.Code);
             }
-        }
+
             svc.Delete(eventId, id);
             return Results.NoContent();
         });

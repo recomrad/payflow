@@ -70,7 +70,8 @@ public sealed class ApiIntegrationTests : IDisposable
         var list = await GetAsync<List<EventDto>>(_client, "/api/events");
         Assert.Single(list);
         Assert.Equal("Совместные расходы", list[0].Name);
-        Assert.Equal(0, list[0].ParticipantCount);
+        // Автор уже в списке: строка участника создаётся вместе с мероприятием.
+        Assert.Equal(1, list[0].ParticipantCount);
     }
 
     [Fact]
@@ -186,9 +187,10 @@ public sealed class ApiIntegrationTests : IDisposable
         Assert.True(b.GetProperty("noShare").GetBoolean());
 
         var list = await GetAsync<ListResponse>(_client, $"/api/events/{eventId}/participants");
-        Assert.Equal(2, list.Count);
+        // 3 = автор (добавлен автоматически) + Аня + Боря.
+        Assert.Equal(3, list.Count);
         Assert.Equal(100, list.MaxParticipants);
-        Assert.Equal("Аня", list.Participants[0].Name);
+        Assert.Contains(list.Participants, x => x.Name == "Аня");
 
         var updated = await _client.PatchAsJsonAsync($"/api/events/{eventId}/participants/{aId}",
             new { name = "Аня (обновлена)", paidAmount = 2000, noShare = false });
@@ -201,8 +203,9 @@ public sealed class ApiIntegrationTests : IDisposable
         Assert.Equal(HttpStatusCode.NoContent, del.StatusCode);
 
         var after = await GetAsync<ListResponse>(_client, $"/api/events/{eventId}/participants");
-        Assert.Equal(1, after.Count);
-        Assert.Equal("Аня (обновлена)", after.Participants[0].Name);
+        // 2 = автор + Аня (Боря удалён).
+        Assert.Equal(2, after.Count);
+        Assert.Contains(after.Participants, x => x.Name == "Аня (обновлена)");
     }
 
     [Fact]
@@ -219,7 +222,8 @@ public sealed class ApiIntegrationTests : IDisposable
     public async Task Participants_Over100_Returns400()
     {
         var eventId = await FirstEventId();
-        for (var i = 1; i <= 100; i++)
+        // Автор уже в списке — это 1 из 100 позиций, поэтому добавляем ещё 99.
+        for (var i = 1; i <= 99; i++)
         {
             var r = await _client.PostAsJsonAsync($"/api/events/{eventId}/participants",
                 new { name = $"Участник {i}", paidAmount = 0, noShare = false });
@@ -245,17 +249,19 @@ public sealed class ApiIntegrationTests : IDisposable
         Assert.Equal(HttpStatusCode.Created, a.StatusCode);
         var aId = GetJson(a).GetProperty("id").GetString()!;
 
-        // У нового мероприятия участников нет.
+        // У нового мероприятия есть только автор: он добавляется автоматически
+        // при создании (EventService.Create), других участников нет.
         var otherList = await GetAsync<ListResponse>(_client, $"/api/events/{otherId}/participants");
-        Assert.Equal(0, otherList.Count);
+        Assert.Equal(1, otherList.Count);
 
         // Чужой (не принадлежащий этому мероприятию) участник — 404.
         var del = await _client.DeleteAsync($"/api/events/{otherId}/participants/{aId}");
         Assert.Equal(HttpStatusCode.NotFound, del.StatusCode);
 
-        // Участник первого мероприятия на месте.
+        // Участник первого мероприятия на месте (счётчик не фиксируем: автор
+        // тоже в списке — строка создаётся автоматически).
         var firstList = await GetAsync<ListResponse>(_client, $"/api/events/{defaultId}/participants");
-        Assert.Equal(1, firstList.Count);
+        Assert.Contains(firstList.Participants, x => x.Id.ToString() == aId && x.Name == "Аня");
     }
 
     [Fact]
@@ -467,9 +473,10 @@ public sealed class ApiIntegrationTests : IDisposable
     [Fact]
     public async Task Sync_ParticipantOver100_Returns400AndDbUntouched()
     {
-        // База до: 1 мероприятие без участников.
+        // База до: 1 мероприятие (в нём автор — строка участника создаётся автоматически).
         var before = await GetAsync<List<EventDto>>(_client, "/api/events");
         Assert.Single(before);
+        var partsBefore = PayflowTestApp.TableCount(_dbPath, "EventParticipants");
 
         var parts = new object[101];
         for (var i = 0; i < 101; i++) parts[i] = new { name = $"P{i}", paidAmount = 0, noShare = false };
@@ -484,7 +491,8 @@ public sealed class ApiIntegrationTests : IDisposable
         var after = await GetAsync<List<EventDto>>(_client, "/api/events");
         Assert.Equal(before.Count, after.Count);
         Assert.Equal(before[0].Id, after[0].Id);
-        Assert.Equal(0L, PayflowTestApp.TableCount(_dbPath, "EventParticipants"));
+        // Состав участников не изменился (валидация до записи).
+        Assert.Equal(partsBefore, PayflowTestApp.TableCount(_dbPath, "EventParticipants"));
     }
 
     [Fact]
@@ -526,12 +534,13 @@ public sealed class ApiIntegrationTests : IDisposable
         var r = await _client.PostAsJsonAsync("/api/split", new { eventId, roundingMode = "up1" });
         Assert.Equal(HttpStatusCode.OK, r.StatusCode);
         var doc = GetJson(r);
-        // Аня +500, Боря +500, Вера −1000 → минимум 2 перевода по 500.
+        // 4 участника: автор 0, Аня 1500, Боря 1500, Вера 0 → всего 3000, доля 750.
+        // Аня +750, Боря +750, Вера −750, автор −750 → минимум 2 перевода по 750.
         Assert.Equal(2, doc.GetProperty("transfers").GetArrayLength());
         var amounts = doc.GetProperty("transfers").EnumerateArray()
             .Select(t => t.GetProperty("amountRub").GetDecimal())
             .OrderBy(x => x).ToList();
-        Assert.Equal(new[] { 500m, 500m }, amounts);
+        Assert.Equal(new[] { 750m, 750m }, amounts);
         Assert.Equal("proven", doc.GetProperty("optimality").GetString());
     }
 

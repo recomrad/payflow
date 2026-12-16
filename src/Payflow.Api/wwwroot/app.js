@@ -429,10 +429,26 @@ function setCounter() {
     show($("#limit-hint"), atLimit ? `Достигнут лимит: ${maxParticipants} участников.` : "");
 }
 
+// «Добавить себя» нужна только если меня ещё нет в списке: после добавления
+// (а автор теперь добавляется автоматически при создании мероприятия)
+// кнопка бессмысленна — своя строку можно изменить или удалить.
+function updateSelfButton() {
+    const selfBtn = $("#add-self-btn");
+    if (!selfBtn) return;
+    const me = sessionInfo && sessionInfo.authenticated ? sessionInfo.userId : null;
+    if (!me) {
+        selfBtn.hidden = true;
+        return;
+    }
+    const alreadyIn = participants.some(p => p.userId && p.userId.toLowerCase() === me.toLowerCase());
+    selfBtn.hidden = alreadyIn;
+}
+
 function renderList() {
     const ul = $("#list");
     ul.innerHTML = "";
     updateEditAvailability();
+    updateSelfButton();
 
     for (const p of participants) {
         const li = document.createElement("li");
@@ -1174,7 +1190,7 @@ function updateAuthUi() {
     // «Добавить себя» имеет смысл только с аккаунтом: в локальном режиме
     // participants-строки не привязаны к пользователю.
     const selfBtn = $("#add-self-btn");
-    if (selfBtn) selfBtn.hidden = !(sessionInfo && sessionInfo.authenticated && sessionInfo.userId);
+    if (selfBtn) updateSelfButton();
     if (sessionInfo.authenticated) {
         loginBtn.hidden = true;
         logoutBtn.hidden = false;

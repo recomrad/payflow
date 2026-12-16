@@ -218,10 +218,26 @@ public sealed class OAuthSessionService
                 ProviderUserId = identity.ProviderUserId,
                 UserId = user.Id,
             });
-            _db.ExpenseEvents.Add(new ExpenseEvent
+            var seeded = new ExpenseEvent
             {
                 Name = "Совместные расходы",
                 OwnerUserId = user.Id,
+            };
+            _db.ExpenseEvents.Add(seeded);
+            await _db.SaveChangesAsync(ct);
+
+            // Автор сразу в списке участников — то же правило, что при создании
+            // мероприятия через API (EventService.Create): новое мероприятие не
+            // должно выглядеть пустым.
+            _db.EventParticipants.Add(new EventParticipant
+            {
+                EventId = seeded.Id,
+                UserId = user.Id,
+                Name = displayName,
+                PaidAmount = 0,
+                NoShare = false,
+                Role = "participant",
+                Position = 0,
             });
             await _db.SaveChangesAsync(ct);
         }

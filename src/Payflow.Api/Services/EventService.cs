@@ -125,7 +125,16 @@ public sealed class EventService
         _db.EventMembers.Add(new EventMember { EventId = ev.Id, UserId = userId, Role = "owner", JoinedAtUtc = now });
         _db.SaveChanges();
 
-        return new EventDto(ev.Id, ev.Name, ev.CreatedAtUtc, ev.UpdatedAtUtc, 0);
+        // Автор сразу попадает в список участников расчёта: иначе новое
+        // мероприятие выглядит пустым, и чтобы внести свой взнос, автору
+        // нужен лишний шаг. Удалить свою строку он может в любой момент.
+        EnsureParticipantRow(userId, ev.Id);
+
+        var participantCount = _db.EventParticipants.Count(p => p.EventId == ev.Id);
+
+        // MyRole передаём явно: у EventDto по умолчанию "viewer", и фронт
+        // подписывал только что созданное мероприятие как «участник».
+        return new EventDto(ev.Id, ev.Name, ev.CreatedAtUtc, ev.UpdatedAtUtc, participantCount, "owner");
     }
 
     public EventDto Rename(Guid userId, Guid eventId, string? name)
@@ -135,7 +144,8 @@ public sealed class EventService
         ev.UpdatedAtUtc = DateTime.UtcNow;
         _db.SaveChanges();
         var count = _db.EventParticipants.Count(p => p.EventId == ev.Id);
-        return new EventDto(ev.Id, ev.Name, ev.CreatedAtUtc, ev.UpdatedAtUtc, count);
+        // Переименование доступно только автору — роль в ответе тоже owner.
+        return new EventDto(ev.Id, ev.Name, ev.CreatedAtUtc, ev.UpdatedAtUtc, count, "owner");
     }
 
     /// <summary>
