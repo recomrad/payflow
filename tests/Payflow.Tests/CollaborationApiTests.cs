@@ -238,4 +238,68 @@ public sealed class CollaborationApiTests : IDisposable
         Assert.NotNull(members);
         Assert.Contains(members, m => m.UserId == petrov && m.Pending);
     }
+
+    /// <summary>Исходящие запросы показывают имя целевого пользователя; «Отменить» убирает
+    /// запрос у обеих сторон и позволяет отправить его заново.</summary>
+    [Fact]
+    public async Task OutgoingRequests_ShowTargetName_AndCancel()
+    {
+        var petrov = PetrovId();
+        Assert.Equal(HttpStatusCode.OK, (await PostRequest(_ivan, petrov)).StatusCode);
+
+        var outgoing = (await GetFriends(_ivan)).Outgoing;
+        Assert.Single(outgoing);
+        Assert.Equal(petrov, outgoing[0].ToUserId);
+        Assert.Equal("Петро Петинов", outgoing[0].ToDisplayName);
+
+        using var petrovClient = PetrovClientLike("CODE_PETROV");
+        Assert.Single((await GetFriends(petrovClient)).Incoming);
+
+        var cancel = await _ivan.DeleteAsync("/api/friends/request/" + S(petrov));
+        Assert.Equal(HttpStatusCode.OK, cancel.StatusCode);
+        Assert.Empty((await GetFriends(_ivan)).Outgoing);
+        Assert.Empty((await GetFriends(petrovClient)).Incoming);
+
+        Assert.Equal(HttpStatusCode.OK, (await PostRequest(_ivan, petrov)).StatusCode);
+    }
+
+    /// <summary>Отмена без исходящего запроса — 404; принятая дружба отменой не удаляется.</summary>
+    [Fact]
+    public async Task CancelRequest_NotFound_WhenNoPending_AndKeepsFriendship()
+    {
+        var petrov = PetrovId();
+        Assert.Equal(HttpStatusCode.NotFound, (await _ivan.DeleteAsync("/api/friends/request/" + S(petrov))).StatusCode);
+
+        await PostRequest(_ivan, petrov);
+        using var petrovClient = PetrovClientLike("CODE_PETROV");
+        Assert.Equal(HttpStatusCode.OK, (await petrovClient.PostAsync("/api/friends/" + S(_ivanId) + "/accept", null)).StatusCode);
+
+        Assert.Equal(HttpStatusCode.NotFound, (await _ivan.DeleteAsync("/api/friends/request/" + S(petrov))).StatusCode);
+        Assert.Single((await GetFriends(_ivan)).Friends);
+    }
+
+    /// <summary>Email сохраняется при входе, доступен в поиске (без учёта регистра)
+    /// и подходит для запроса дружбы и шаринга.</summary>
+    [Fact]
+    public async Task Email_StoredOnLogin_Searchable_AndUsable()
+    {
+        var petrov = PetrovId();
+
+        var byEmail = await _ivan.GetFromJsonAsync<List<UserSearchDto>>("/api/users?q=Petrov@Example.COM");
+        Assert.NotNull(byEmail);
+        var hit = byEmail.First(u => u.UserId == petrov);
+        Assert.Equal("petrov@example.com", hit.Email);
+
+        Assert.Equal(HttpStatusCode.OK, (await _ivan.PostAsJsonAsync("/api/friends/request",
+            new AddFriendPayload { Email = "PETROV@example.com" })).StatusCode);
+
+        var cr = await _ivan.PostAsJsonAsync("/api/events", new { name = "Шаринг по email" });
+        Assert.Equal(HttpStatusCode.Created, cr.StatusCode);
+        var evId = System.Text.Json.JsonDocument.Parse(await cr.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("id").GetString();
+
+        var share = await _ivan.PostAsJsonAsync("/api/events/" + evId + "/share",
+            new { email = "Petrov@Example.com", role = "editor" });
+        Assert.Equal(HttpStatusCode.OK, share.StatusCode);
+    }
 }

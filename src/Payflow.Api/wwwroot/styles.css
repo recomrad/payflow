@@ -419,3 +419,54 @@ td.zero {
         flex: inherit;
     }
 }
+
+/* ---- Подсказки имён из друзей в поле «Имя» (выпадающий список совпадений) ---- */
+.suggest-wrap {
+    position: relative;
+    display: block;
+    flex: 1 1 auto;
+}
+
+.suggest-wrap input[type="text"] {
+    width: 100%;
+}
+
+.pf-suggest {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: calc(100% + 4px);
+    z-index: 60;
+    max-height: 240px;
+    overflow-y: auto;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    box-shadow: 0 6px 18px rgba(16, 24, 40, .14);
+    padding: 4px;
+}
+
+.pf-suggest-item {
+    display: block;
+    width: 100%;
+    text-align: left;
+    padding: 7px 10px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text);
+    font-size: 0.95rem;
+    cursor: pointer;
+}
+
+.pf-suggest-item:hover,
+.pf-suggest-item.is-active {
+    background: rgba(47, 111, 237, .12);
+}
+
+.pf-suggest-name {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}

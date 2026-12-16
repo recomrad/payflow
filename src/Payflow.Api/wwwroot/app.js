@@ -766,8 +766,93 @@ async function doSplit() {
 
 // ---------- События: участники ----------
 
-$("#add-form").addEventListener("submit", async (e) => {
-    e.preventDefault();
+// Подсказки имён: при вводе в поле «Имя» показываем совпадения среди друзей,
+// выбор сразу добавляет участника (с текущей суммой из формы).
+let friendSuggestCache = null;   // [{ id, name }]
+let friendSuggestAt = 0;
+let suggestTimer = null;
+let suggestItems = [];
+let suggestIndex = -1;
+
+window.pfInvalidateFriendCache = function () { friendSuggestAt = 0; };
+
+function suggestBox() { return $("#add-name-suggest"); }
+
+function hideSuggest() {
+    const box = suggestBox();
+    if (!box) return;
+    box.hidden = true;
+    box.innerHTML = "";
+    suggestItems = [];
+    suggestIndex = -1;
+}
+
+async function friendsForSuggest() {
+    if (!sessionInfo || !sessionInfo.authenticated) return [];
+    if (friendSuggestCache && Date.now() - friendSuggestAt < 60000) return friendSuggestCache;
+    try {
+        const data = await api("/api/friends");
+        friendSuggestCache = (data.friends || []).map(f => ({
+            id: f.otherUserId,
+            name: (f.displayName || "").trim(),
+        })).filter(f => f.name);
+        friendSuggestAt = Date.now();
+    } catch {
+        // без доступа к списку друзей подсказок просто не будет
+    }
+    return friendSuggestCache || [];
+}
+
+function highlightSuggest() {
+    const box = suggestBox();
+    if (!box) return;
+    [...box.children].forEach((el, i) => el.classList.toggle("is-active", i === suggestIndex));
+}
+
+async function updateSuggest() {
+    const input = $("#add-name");
+    const box = suggestBox();
+    if (!input || !box) return;
+
+    const q = input.value.trim().toLowerCase();
+    if (q.length < 1) { hideSuggest(); return; }
+
+    const friends = await friendsForSuggest();
+    const taken = new Set(participants.map(p => String(p.name || "").trim().toLowerCase()));
+    const matches = friends.filter(f =>
+        f.name.toLowerCase().includes(q) && !taken.has(f.name.toLowerCase()));
+
+    if (!matches.length) { hideSuggest(); return; }
+
+    suggestItems = matches.slice(0, 8);
+    suggestIndex = -1;
+    box.innerHTML = "";
+
+    suggestItems.forEach((f, i) => {
+        const row = document.createElement("button");
+        row.type = "button";
+        row.className = "pf-suggest-item";
+        row.setAttribute("role", "option");
+        const name = document.createElement("span");
+        name.className = "pf-suggest-name";
+        name.textContent = f.name;   // textContent — имя из БД не внедряет разметку
+        row.appendChild(name);
+        // mousedown + preventDefault: не теряем фокус до обработчика клика
+        row.addEventListener("mousedown", (e) => { e.preventDefault(); pickSuggest(i); });
+        box.appendChild(row);
+    });
+    box.hidden = false;
+}
+
+function pickSuggest(i) {
+    const f = suggestItems[i];
+    if (!f) return;
+    $("#add-name").value = f.name;
+    hideSuggest();
+    submitAddForm();
+}
+
+async function submitAddForm() {
     const name = $("#add-name").value;
     const amount = $("#add-amount").value;
 
@@ -790,7 +875,37 @@ $("#add-form").addEventListener("submit", async (e) => {
     } catch (err) {
         show($("#form-error"), err.message);
     }
+}
+
+$("#add-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    hideSuggest();
+    submitAddForm();
 });
+
+$("#add-name").addEventListener("input", () => {
+    clearTimeout(suggestTimer);
+    suggestTimer = setTimeout(updateSuggest, 150);
+});
+
+$("#add-name").addEventListener("keydown", (e) => {
+    const box = suggestBox();
+    if (!box || box.hidden || !suggestItems.length) return;
+
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        const step = e.key === "ArrowDown" ? 1 : -1;
+        suggestIndex = (suggestIndex + step + suggestItems.length) % suggestItems.length;
+        highlightSuggest();
+    } else if (e.key === "Enter" && suggestIndex >= 0) {
+        e.preventDefault();
+        pickSuggest(suggestIndex);
+    } else if (e.key === "Escape") {
+        hideSuggest();
+    }
+});
+
+$("#add-name").addEventListener("blur", () => setTimeout(hideSuggest, 120));
 
 $("#mode").addEventListener("change", () => {
     if (dataMode === "local") {

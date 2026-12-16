@@ -213,9 +213,11 @@ public sealed record UpdateSettingsPayload
 /// <summary>Пользователь в ответе поиска (узкий каталог: друзья + члены своих мероприятий).</summary>
 public sealed record UserSearchDto(Guid UserId, string DisplayName, string? Email);
 
-/// <summary>Запрос дружбы в списках входящих/исходящих.</summary>
+/// <summary>Запрос дружбы в списках входящих/исходящих: имена с обеих сторон
+/// (исходящие показывают, кого я позвал; входящие — кто позвал меня).</summary>
 public sealed record FriendRequestDto(
-    Guid Id, Guid FromUserId, string FromDisplayName, Guid ToUserId, string Status, DateTime CreatedAtUtc);
+    Guid Id, Guid FromUserId, string FromDisplayName, Guid ToUserId, string ToDisplayName,
+    string Status, DateTime CreatedAtUtc);
 
 /// <summary>Подтверждённый друг (каноничная пара — направление не важно).</summary>
 public sealed record FriendDto(Guid OtherUserId, string DisplayName);

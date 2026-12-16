@@ -221,13 +221,32 @@ public sealed class FriendService
             : q.Where(r => r.FromUserId == userId);
 
         var rows = q.OrderBy(r => r.CreatedAtUtc).ToList();
-        var fromIds = rows.Select(r => r.FromUserId).Distinct().ToList();
+        var ids = rows.SelectMany(r => new[] { r.FromUserId, r.ToUserId }).Distinct().ToList();
         var names = _db.Users
-            .Where(u => fromIds.Contains(u.Id))
+            .Where(u => ids.Contains(u.Id))
             .ToDictionary(u => u.Id, u => u.DisplayName);
 
+        string NameOf(Guid id) =>
+            names.TryGetValue(id, out var n) && !string.IsNullOrWhiteSpace(n) ? n : "Пользователь";
+
         return rows.Select(r => new FriendRequestDto(
-            r.Id, r.FromUserId, names.TryGetValue(r.FromUserId, out var n) ? n : "Пользователь",
-            r.ToUserId, r.Status, r.CreatedAtUtc)).ToList();
+            r.Id, r.FromUserId, NameOf(r.FromUserId), r.ToUserId, NameOf(r.ToUserId),
+            r.Status, r.CreatedAtUtc)).ToList();
+    }
+
+    /// <summary>Отменить свой исходящий запрос (pending): строка удаляется,
+    /// у второй стороны запрос исчезает из входящих. Принятая дружба не затрагивается.</summary>
+    public FriendsResponse Cancel(Guid userId, Guid toUserId)
+    {
+        var request = _db.FriendRequests.FirstOrDefault(r =>
+            r.FromUserId == userId && r.ToUserId == toUserId && r.Status == "pending");
+        if (request is null)
+        {
+            throw new NotFoundException("Исходящий запрос дружбы не найден.");
+        }
+
+        _db.FriendRequests.Remove(request);
+        _db.SaveChanges();
+        return List(userId);
     }
 }

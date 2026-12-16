@@ -176,12 +176,26 @@ public sealed class OAuthSessionService
         Guid userId;
         if (login is not null)
         {
-            // Повторный вход: имя можно обновить из свежего профиля.
+            // Повторный вход: имя и email можно обновить из свежего профиля.
             userId = login.UserId;
             var freshName = (identity.DisplayName ?? string.Empty).Trim();
+            var freshEmail = (identity.Email ?? string.Empty).Trim();
+            if (freshEmail.Length > 254) freshEmail = freshEmail[..254];
+            var changed = false;
+
             if (freshName.Length is >= 1 and <= 100 && freshName != login.User.DisplayName)
             {
                 login.User.DisplayName = freshName;
+                changed = true;
+            }
+            if (freshEmail.Length is >= 1 and <= 254 &&
+                !string.Equals(freshEmail, login.User.Email, StringComparison.OrdinalIgnoreCase))
+            {
+                login.User.Email = freshEmail;
+                changed = true;
+            }
+            if (changed)
+            {
                 await _db.SaveChangesAsync(ct);
             }
         }
@@ -190,7 +204,10 @@ public sealed class OAuthSessionService
             var displayName = FirstNonEmpty(identity.DisplayName, identity.Email) ?? "Пользователь";
             if (displayName.Length > 100) displayName = displayName[..100];
 
-            var user = new User { DisplayName = displayName };
+            var email = (identity.Email ?? string.Empty).Trim();
+            if (email.Length > 254) email = email[..254];
+
+            var user = new User { DisplayName = displayName, Email = email };
             _db.Users.Add(user);
             await _db.SaveChangesAsync(ct);
             userId = user.Id;

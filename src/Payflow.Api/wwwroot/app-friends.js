@@ -104,6 +104,7 @@
         (window.__pfFriendIds || []).forEach(function (id) { friendIds[id] = true; });
         box.innerHTML = list.map(function (u) {
             return '<div class="friends-row"><span class="name">' + esc(u.displayName || u.userId) + '</span>' +
+                (u.email ? '<span class="badge">' + esc(u.email) + '</span>' : '') +
                 (friendIds[u.userId]
                     ? '<span class="badge">уже в друзьях</span>'
                     : '<button type="button" class="btn small" data-action="request" data-id="' + esc(u.userId) + '">Запрос</button>') +
@@ -126,6 +127,8 @@
         data = data || {};
         var friends = data.friends || [];
         window.__pfFriendIds = friends.map(function (f) { return f.otherUserId; });
+        // Кэш подсказок имён в поле «Имя» (app.js) устарел — сбросим.
+        if (typeof window.pfInvalidateFriendCache === "function") window.pfInvalidateFriendCache();
 
         var list = $("friends-list");
         if (list) {
@@ -153,8 +156,9 @@
         var outgoing = $("friends-outgoing");
         if (outgoing) {
             outgoing.innerHTML = (data.outgoing || []).map(function (r) {
-                return '<div class="friends-row"><span class="name">Ожидает ответа</span>' +
-                    '<span class="badge">' + esc(r.status === "pending" ? "ожидает" : r.status) + '</span></div>';
+                return '<div class="friends-row"><span class="name">' + esc(r.toDisplayName || r.toUserId) + '</span>' +
+                    '<span class="badge">' + esc(r.status === "pending" ? "ожидает" : r.status) + '</span>' +
+                    '<button type="button" class="btn small" data-action="cancel-friend" data-id="' + esc(r.toUserId) + '">Отменить</button></div>';
             }).join("") || '<div class="friends-empty">Нет исходящих запросов.</div>';
         }
 
@@ -233,6 +237,15 @@
             api(path, { method: "POST" })
                 .then(function () { toast(action === "accept-friend" ? "Дружба принята" : "Запрос отклонён"); loadAll(); })
                 .catch(function (e) { toast(e.message || "Не удалось обработать запрос", true); });
+            return;
+        }
+
+        if (action === "cancel-friend") {
+            if (!id) return;
+            if (!window.confirm("Отменить запрос дружбы?")) return;
+            api("/api/friends/request/" + id, { method: "DELETE" })
+                .then(function () { toast("Запрос отменён"); loadAll(); })
+                .catch(function (e) { toast(e.message || "Не удалось отменить запрос", true); });
             return;
         }
 

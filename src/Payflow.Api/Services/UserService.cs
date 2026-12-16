@@ -31,15 +31,15 @@ public sealed class UserService
             .Where(u => u.Id != excludeUserId)
             .OrderBy(u => u.Id)
             .Take(SearchCandidateLimit)
-            .Select(u => new { u.Id, u.DisplayName })
+            .Select(u => new { u.Id, u.DisplayName, u.Email })
             .ToListAsync();
-        return rows.Select(r => new UserCandidate(r.Id, r.DisplayName)).ToList();
+        return rows.Select(r => new UserCandidate(r.Id, r.DisplayName, r.Email ?? "")).ToList();
     }
 
-    private sealed record UserCandidate(Guid Id, string DisplayName);
+    private sealed record UserCandidate(Guid Id, string DisplayName, string Email);
 
-        /// <summary>Поиск людей для панели «Друзья»: все зарегистрированные (по имени, без учёта
-        /// регистра), кроме себя; сначала совпадения с начала имени и друзья, затем по имени.</summary>
+    /// <summary>Поиск людей для панели «Друзья»: все зарегистрированные по имени или email
+    /// (без учёта регистра), кроме себя; сначала совпадения с начала, затем друзья, затем имя.</summary>
     public async Task<IReadOnlyList<UserSearchDto>> SearchPeopleAsync(string? q, Guid excludeUserId)
     {
         var normalized = (q ?? string.Empty).Trim();
@@ -50,7 +50,8 @@ public sealed class UserService
 
         var candidates = await CandidatesAsync(excludeUserId);
         var matches = candidates
-            .Where(u => u.DisplayName.Contains(normalized, StringComparison.OrdinalIgnoreCase))
+            .Where(u => u.DisplayName.Contains(normalized, StringComparison.OrdinalIgnoreCase)
+                        || (!string.IsNullOrEmpty(u.Email) && u.Email.Contains(normalized, StringComparison.OrdinalIgnoreCase)))
             .ToList();
 
         var friendIds = new HashSet<Guid>(
@@ -58,16 +59,17 @@ public sealed class UserService
                 .Select(f => f.UserId == excludeUserId ? f.FriendUserId : f.UserId));
 
         return matches
-            .OrderByDescending(u => u.DisplayName.StartsWith(normalized, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(u => u.DisplayName.StartsWith(normalized, StringComparison.OrdinalIgnoreCase)
+                                    || u.Email.StartsWith(normalized, StringComparison.OrdinalIgnoreCase))
             .ThenByDescending(u => friendIds.Contains(u.Id))
             .ThenBy(u => u.DisplayName, StringComparer.OrdinalIgnoreCase)
             .Take(10)
-            .Select(u => new UserSearchDto(u.Id, u.DisplayName, ""))
+            .Select(u => new UserSearchDto(u.Id, u.DisplayName, u.Email))
             .ToList();
     }
 
-    /// <summary>Найти id пользователя по тексту (имя, без учёта регистра) для запроса дружбы.
-    /// null — не найден/это я. Приоритет: точное совпадение → с начала имени → подстрока.</summary>
+    /// <summary>Найти id пользователя по тексту (email или имя, без учёта регистра) для запроса
+    /// дружбы. null — не найден/это я. Приоритет: точный email → точное имя → с начала → подстрока.</summary>
     public async Task<Guid?> FindUserIdByTextAsync(string? text, Guid excludeUserId)
     {
         if (string.IsNullOrWhiteSpace(text) || text.Length > 200)
@@ -78,25 +80,35 @@ public sealed class UserService
         var trimmed = text.Trim();
         var candidates = await CandidatesAsync(excludeUserId);
 
+        var byEmail = candidates.FirstOrDefault(u =>
+            !string.IsNullOrEmpty(u.Email) && string.Equals(u.Email, trimmed, StringComparison.OrdinalIgnoreCase));
+        if (byEmail is not null)
+        {
+            return byEmail.Id;
+        }
+
         var exact = candidates.FirstOrDefault(u => string.Equals(u.DisplayName, trimmed, StringComparison.OrdinalIgnoreCase));
         if (exact is not null)
         {
             return exact.Id;
         }
 
-        var prefix = candidates.FirstOrDefault(u => u.DisplayName.StartsWith(trimmed, StringComparison.OrdinalIgnoreCase));
+        var prefix = candidates.FirstOrDefault(u =>
+            u.DisplayName.StartsWith(trimmed, StringComparison.OrdinalIgnoreCase)
+            || (!string.IsNullOrEmpty(u.Email) && u.Email.StartsWith(trimmed, StringComparison.OrdinalIgnoreCase)));
         if (prefix is not null)
         {
             return prefix.Id;
         }
 
-        var contains = candidates.FirstOrDefault(u => u.DisplayName.Contains(trimmed, StringComparison.OrdinalIgnoreCase));
+        var contains = candidates.FirstOrDefault(u =>
+            u.DisplayName.Contains(trimmed, StringComparison.OrdinalIgnoreCase)
+            || (!string.IsNullOrEmpty(u.Email) && u.Email.Contains(trimmed, StringComparison.OrdinalIgnoreCase)));
         return contains?.Id;
     }
 
-    /// <summary>Найти пользователя по имени (без учёта регистра), provider-id или GUID; null если не найден.
-    /// Примечание: email в БД не хранится (ExternalLogins — только provider/providerUserId),
-    /// поэтому поле payload «email» здесь сопоставляется с именем.</summary>
+    /// <summary>Найти пользователя по email или имени (без учёта регистра), provider-id или GUID;
+    /// null если не найден. Email берётся из Users.Email (заполняется при входе через провайдера).</summary>
     public UserLookup? GetByEmailOrDisplay(string query)
     {
         var q = (query ?? string.Empty).Trim();
@@ -108,8 +120,12 @@ public sealed class UserService
         var users = _db.Users
             .OrderBy(u => u.Id)
             .Take(SearchCandidateLimit)
-            .Select(u => new { u.Id, u.DisplayName })
+            .Select(u => new { u.Id, u.DisplayName, u.Email })
             .ToList();
+
+        var byEmail = users.FirstOrDefault(u =>
+            !string.IsNullOrEmpty(u.Email) && string.Equals(u.Email, q, StringComparison.OrdinalIgnoreCase));
+        if (byEmail is not null) return new UserLookup(byEmail.Id, byEmail.DisplayName);
 
         var byName = users.FirstOrDefault(u =>
             string.Equals(u.DisplayName, q, StringComparison.OrdinalIgnoreCase) || (isGuid && u.Id == gid));

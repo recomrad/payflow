@@ -161,6 +161,12 @@ public sealed class YandexIdentityProvider : IIdentityProvider
                 "Яндекс ID не вернул идентификатор пользователя. Попробуйте войти ещё раз.");
         }
 
+        // Поймаемо на проде: email хранится в Users.Email только если провайдер
+        // его отдал (зависит от прав приложения в настройках Яндекс ID).
+        // Значение email не логируем — только факт наличия.
+        _log.LogInformation("Яндекс ID: профиль получен, email передан провайдером={HasEmail}",
+            !string.IsNullOrWhiteSpace(email));
+
         return new ProviderIdentity(userId, name, email);
     }
 

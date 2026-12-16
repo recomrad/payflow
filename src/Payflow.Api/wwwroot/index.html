@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Payflow — расчёт скидываний</title>
-  <link rel="stylesheet" href="styles.css?v=1">
+  <link rel="stylesheet" href="styles.css?v=2">
   <style>
     .friends-panel { position: fixed; right: 12px; top: 64px; z-index: 60; width: 340px; max-height: 500px; overflow: auto;
       background: #fff; border: 1px solid #ddd; border-radius: 10px; box-shadow: 0 6px 18px rgba(0,0,0,.12); padding: 8px 10px; }
@@ -62,8 +62,12 @@
       <form id="add-form" class="add-form" novalidate>
         <label class="field grow">
           <span>Имя</span>
-          <input type="text" id="add-name" maxlength="100" autocomplete="off"
-                 placeholder="Например, Андрей" required>
+          <span class="suggest-wrap">
+            <input type="text" id="add-name" maxlength="100" autocomplete="off"
+                   placeholder="Например, Андрей" required>
+            <div class="pf-suggest" id="add-name-suggest" hidden role="listbox"
+                 aria-label="Совпадения среди друзей"></div>
+          </span>
         </label>
         <label class="field">
           <span>Внёс, ₽</span>
@@ -133,7 +137,7 @@
        Удаление мероприятия удаляет и его участников — действие необратимо.</p>
   </footer>
 
-  <script src="app.js?v=1"></script>
-  <script src="app-friends.js?v=1"></script>
+  <script src="app.js?v=2"></script>
+  <script src="app-friends.js?v=2"></script>
 </body>
 </html>

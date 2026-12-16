@@ -147,6 +147,10 @@ public static class PayflowEndpoints
         g.MapDelete("/friends/{otherUserId:guid}", (IAppScope scope, Guid otherUserId, FriendService svc) =>
             Results.Ok(svc.Remove(scope.User.Id, otherUserId)));
 
+        // Отменить свой исходящий запрос дружбы (pending) — строка удаляется.
+        g.MapDelete("/friends/request/{toUserId:guid}", (IAppScope scope, Guid toUserId, FriendService svc) =>
+            Results.Ok(svc.Cancel(scope.User.Id, toUserId)));
+
         // Поиск пользователей — ТОЛЬКО друзья + члены мероприятий, где я владелец.
         // Пустой q — пустой список (каталога всех пользователей нет).
         g.MapGet("/users", async (IAppScope scope, UserService users, [FromQuery] string? q) =>

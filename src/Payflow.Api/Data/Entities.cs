@@ -10,6 +10,10 @@ public class User
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public string DisplayName { get; set; } = "Пользователь";
+    /// <summary>Email из профиля провайдера; пусто, если провайдер его не отдал.
+    /// Не является идентификатором (имя/email могут меняться), но используется
+    /// для поиска и приглашений (сравнение без учёта регистра).</summary>
+    public string Email { get; set; } = "";
     public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
 
     public ICollection<ExternalLogin> ExternalLogins { get; set; } = new List<ExternalLogin>();
