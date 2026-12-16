@@ -265,11 +265,31 @@
             if (!evId) { toast("Сначала выберите мероприятие в списке рядом с другом", true); return; }
             var roleSel = row ? row.querySelector("[data-role-select]") : null;
             var role = roleSel ? roleSel.value : "viewer";
-            api("/api/events/" + evId + "/members", {
+            var nameEl = row ? row.querySelector(".name") : null;
+            var name = nameEl ? nameEl.textContent.trim() : "";
+
+            // Привязка к аккаунту: друг сразу появляется в списке участников у нас,
+            // ему уходит приглашение (viewer|editor). Отклонит — он не получит доступ,
+            // но в нашем мероприятии останется.
+            api("/api/events/" + evId + "/participants", {
                 method: "POST",
-                body: JSON.stringify({ userId: id, role: role })
+                body: JSON.stringify({
+                    name: name,
+                    paidAmount: 0,
+                    noShare: false,
+                    role: "participant",
+                    userId: id,
+                    inviteRole: role
+                })
             })
-                .then(function () { toast("Приглашение отправлено (" + roleLabel(role) + ")"); loadInvites(); })
+                .then(function (res) {
+                    toast(res && res.invited === false
+                        ? "Добавлен в участники (доступ уже есть)"
+                        : "Добавлен в участники; приглашение отправлено (" + roleLabel(role) + ")");
+                    loadInvites();
+                    loadAll();
+                    if (typeof window.pfReloadParticipants === "function") window.pfReloadParticipants();
+                })
                 .catch(function (e) { toast(e.message || "Не удалось добавить участника", true); });
             return;
         }

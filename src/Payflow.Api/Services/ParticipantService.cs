@@ -33,7 +33,13 @@ public sealed class ParticipantService
             .ToList();
     }
 
-    public EventParticipant Create(Guid eventId, CreateParticipantPayload payload)
+    /// <summary>Добавить участника. Если передан <paramref name="targetUserId"/> —
+    /// строка привязывается к аккаунту (только друг или пользователь с доступом к
+    /// мероприятию), имя берётся снимком из профиля, а пользователю отправляется
+    /// приглашение (pending-членство); принятому членству приглашение не нужно.
+    /// Возвращает строку и признак «приглашение отправлено».</summary>
+    public (EventParticipant Participant, bool Invited) Create(
+        Guid eventId, CreateParticipantPayload payload, Guid actorUserId, Guid? targetUserId = null)
     {
         var name = (payload.Name ?? string.Empty).Trim();
         if (!ParticipantInput.TryValidateName(name, out var nameError))
@@ -54,6 +60,46 @@ public sealed class ParticipantService
                 $"Слишком много участников: максимум {ParticipantInput.MaxParticipants}.");
         }
 
+        Guid? linkedUserId = null;
+        bool invited = false;
+
+        if (targetUserId.HasValue)
+        {
+            var target = _db.Users.Find(targetUserId.Value);
+            if (target is null)
+            {
+                throw new ValidationException("Пользователь не найден.");
+            }
+            if (targetUserId.Value == actorUserId)
+            {
+                throw new ValidationException("Себя привязывать не нужно — вы уже участник мероприятия.");
+            }
+
+            var hasAccess = _db.Friends.Any(f => (f.UserId == actorUserId && f.FriendUserId == targetUserId.Value) ||
+                                                (f.UserId == targetUserId.Value && f.FriendUserId == actorUserId)) ||
+                            _db.EventMembers.Any(m => m.EventId == eventId && m.UserId == targetUserId.Value);
+            if (!hasAccess)
+            {
+                throw new ValidationException(
+                    "Привязать участника можно только другу или пользователю с доступом к мероприятию.");
+            }
+
+            if (_db.EventParticipants.Any(p => p.EventId == eventId && p.UserId == targetUserId.Value))
+            {
+                throw new ValidationException("Этот пользователь уже добавлен в мероприятие.");
+            }
+
+            // Имя — снимок из профиля: привязанная строка должна совпадать с аккаунтом.
+            var profileName = target.DisplayName.Trim();
+            name = profileName.Length >= 1 ? profileName : "Пользователь";
+            linkedUserId = targetUserId.Value;
+
+            var defaultRole = _db.ExpenseEvents.Where(e => e.Id == eventId)
+                .Select(e => e.DefaultParticipantRole).FirstOrDefault();
+            invited = _events.EnsurePendingInvite(eventId, targetUserId.Value,
+                payload.InviteRole ?? defaultRole).Invited;
+        }
+
         int maxPosition = _db.EventParticipants
             .Where(p => p.EventId == eventId)
             .Max(p => (int?)p.Position) ?? -1;
@@ -67,12 +113,13 @@ public sealed class ParticipantService
             Role = normRole,
             Position = maxPosition + 1,
             EventId = eventId,
+            UserId = linkedUserId,
         };
 
         _db.EventParticipants.Add(p);
         _db.SaveChanges();
         _events.Touch(eventId);
-        return p;
+        return (p, invited);
     }
 
     public EventParticipant Update(Guid eventId, Guid participantId, UpdateParticipantPayload payload)

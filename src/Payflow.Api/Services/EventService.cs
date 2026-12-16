@@ -321,6 +321,37 @@ public sealed class EventService
         _db.SaveChanges();
     }
 
+    /// <summary>Гарантировать строку-приглашение (pending) для пользователя.
+    /// Если членство уже принято (Pending=false) — приглашение не нужно, доступ есть.
+    /// Возвращает нормализованную роль и признак «приглашение отправлено/обновлено».</summary>
+    public (string Role, bool Invited) EnsurePendingInvite(Guid eventId, Guid targetUserId, string? role)
+    {
+        var normalized = (role ?? "viewer").ToLowerInvariant() is "editor" ? "editor" : "viewer";
+        if (string.Equals(normalized, "owner", StringComparison.OrdinalIgnoreCase)) normalized = "viewer";
+        if (!_db.Users.Any(u => u.Id == targetUserId)) throw new ValidationException("Пользователь не найден.");
+
+        var existing = _db.EventMembers.FirstOrDefault(m => m.EventId == eventId && m.UserId == targetUserId);
+        if (existing is not null)
+        {
+            if (!existing.Pending) return (normalized, false);   // доступ уже выдан
+            existing.Role = normalized;
+        }
+        else
+        {
+            _db.EventMembers.Add(new EventMember
+            {
+                EventId = eventId,
+                UserId = targetUserId,
+                Role = normalized,
+                JoinedAtUtc = DateTime.UtcNow,
+                Pending = true,
+            });
+        }
+
+        _db.SaveChanges();
+        return (normalized, true);
+    }
+
     /// <summary>Принять приглашение в мероприятие (вступление по токену инвайта).</summary>
     public void AcceptShare(Guid targetUserId, Guid eventId)
     {

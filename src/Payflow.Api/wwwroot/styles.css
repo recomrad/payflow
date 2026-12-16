@@ -470,3 +470,9 @@ td.zero {
     text-overflow: ellipsis;
     white-space: nowrap;
 }
+
+/* Привязанный участник («друг») в списке participants */
+.badge.linked {
+    background: rgba(47, 111, 237, .12);
+    color: var(--accent-dark);
+}

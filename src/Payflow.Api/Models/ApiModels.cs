@@ -2,14 +2,18 @@ using Payflow.Core;
 
 namespace Payflow.Api.Models;
 
-/// <summary>Участник в ответах API (ключ — Id, имя только для отображения).</summary>
+/// <summary>Участник мероприятия в ответах API (ключ — Id, имя только для отображения).
+/// UserId — привязка к аккаунту («участник-друг»); Invited — было ли отправлено
+/// приглашение (pending-членство) при добавлении.</summary>
 public sealed record ParticipantDto(
     Guid Id,
     string Name,
     long PaidAmount,
     bool NoShare,
     int Position,
-    string Role = "participant");
+    string Role = "participant",
+    Guid? UserId = null,
+    bool Invited = false);
 
 /// <summary>Мероприятие (расчёт) в ответах API.</summary>
 public sealed record EventDto(
@@ -64,6 +68,12 @@ public sealed record CreateParticipantPayload
     public long? PaidAmount { get; init; }
     public bool NoShare { get; init; }
     public string? Role { get; init; }
+    /// <summary>Привязать участника к аккаунту (друг): строка появляется у добавившего
+    /// сразу, а пользователю отправляется приглашение (pending-членство).</summary>
+    public Guid? UserId { get; init; }
+    /// <summary>Роль приглашения (viewer|editor); по умолчанию — роль мероприятия
+    /// (DefaultParticipantRole) или viewer.</summary>
+    public string? InviteRole { get; init; }
 }
 
 /// <summary>Обновление участника: задаются только переданные поля.</summary>

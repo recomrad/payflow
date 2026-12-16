@@ -334,6 +334,9 @@ public static class PayflowEndpoints
             });
         });
 
+        // Добавить участника. С userId — привязка к аккаунту (друг): строка видна
+        // добавившему сразу, пользователю уходит приглашение (pending); отклонение
+        // приглашения не удаляет его из списка участников.
         g.MapPost("/events/{eventId:guid}/participants", (IAppScope scope, Guid eventId, EventService events, ParticipantService svc, CreateParticipantPayload payload) =>
         {
         {
@@ -343,9 +346,9 @@ public static class PayflowEndpoints
                 return Results.Json(new { message = deny.Value.Message }, statusCode: deny.Value.Code);
             }
         }
-            var p = svc.Create(eventId, payload);
+            var (p, invited) = svc.Create(eventId, payload, scope.User.Id, payload.UserId);
             return Results.Created($"/api/events/{eventId}/participants/{p.Id}",
-                new ParticipantDto(p.Id, p.Name, p.PaidAmount, p.NoShare, p.Position));
+                new ParticipantDto(p.Id, p.Name, p.PaidAmount, p.NoShare, p.Position, p.Role, p.UserId, invited));
         });
 
         g.MapPatch("/events/{eventId:guid}/participants/{id:guid}", (IAppScope scope, Guid eventId, Guid id, EventService events, ParticipantService svc, UpdateParticipantPayload payload) =>
@@ -358,7 +361,7 @@ public static class PayflowEndpoints
             }
         }
             var p = svc.Update(eventId, id, payload);
-            return Results.Ok(new ParticipantDto(p.Id, p.Name, p.PaidAmount, p.NoShare, p.Position));
+            return Results.Ok(new ParticipantDto(p.Id, p.Name, p.PaidAmount, p.NoShare, p.Position, p.Role, p.UserId));
         });
 
         g.MapDelete("/events/{eventId:guid}/participants/{id:guid}", (IAppScope scope, Guid eventId, Guid id, EventService events, ParticipantService svc) =>

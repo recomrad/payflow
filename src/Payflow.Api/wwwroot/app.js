@@ -415,6 +415,14 @@ function renderList() {
             li.appendChild(flag);
         }
 
+        if (p.userId) {
+            const link = document.createElement("span");
+            link.className = "badge linked";
+            link.textContent = "друг";
+            link.title = "Привязан к аккаунту: видит мероприятие после принятия приглашения";
+            li.appendChild(link);
+        }
+
         const actions = document.createElement("span");
         actions.className = "actions";
 
@@ -539,7 +547,7 @@ async function loadParticipants() {
     renderList();
 }
 
-async function addParticipant(name, amount, noShare) {
+async function addParticipant(name, amount, noShare, userId) {
     if (dataMode === "local") {
         const ev = getCurrentEvent();
         if (!ev) return;
@@ -549,9 +557,16 @@ async function addParticipant(name, amount, noShare) {
         renderList();
         return;
     }
+    // userId — привязка к аккаунту друга: строка видна сразу, пользователю уходит приглашение.
     await api(`/api/events/${currentEventId}/participants`, {
         method: "POST",
-        body: JSON.stringify({ name: name.trim(), paidAmount: Number(amount), noShare, role: "participant" }),
+        body: JSON.stringify({
+            name: name.trim(),
+            paidAmount: Number(amount),
+            noShare,
+            role: "participant",
+            userId: userId || null,
+        }),
     });
     await loadParticipants();
 }
@@ -776,6 +791,14 @@ let suggestIndex = -1;
 
 window.pfInvalidateFriendCache = function () { friendSuggestAt = 0; };
 
+// Панель «Друзья» может добавить участника в открытое мероприятие — обновим список.
+window.pfReloadParticipants = async function () {
+    try {
+        await loadParticipants();
+        await recalc();
+    } catch { /* список не обязан обновляться, если мероприятия закрыто */ }
+};
+
 function suggestBox() { return $("#add-name-suggest"); }
 
 function hideSuggest() {
@@ -818,9 +841,12 @@ async function updateSuggest() {
     if (q.length < 1) { hideSuggest(); return; }
 
     const friends = await friendsForSuggest();
-    const taken = new Set(participants.map(p => String(p.name || "").trim().toLowerCase()));
+    const takenNames = new Set(participants.map(p => String(p.name || "").trim().toLowerCase()));
+    const takenIds = new Set(participants.map(p => p.userId).filter(Boolean));
     const matches = friends.filter(f =>
-        f.name.toLowerCase().includes(q) && !taken.has(f.name.toLowerCase()));
+        f.name.toLowerCase().includes(q) &&
+        !takenIds.has(f.id) &&                 // уже добавлен привязкой — не дублируем
+        !takenNames.has(f.name.toLowerCase()));
 
     if (!matches.length) { hideSuggest(); return; }
 
@@ -849,10 +875,11 @@ function pickSuggest(i) {
     if (!f) return;
     $("#add-name").value = f.name;
     hideSuggest();
-    submitAddForm();
+    // Привязка к аккаунту: participant.userId = id друга, приглашение уходит ему.
+    submitAddForm(f.id);
 }
 
-async function submitAddForm() {
+async function submitAddForm(linkedUserId) {
     const name = $("#add-name").value;
     const amount = $("#add-amount").value;
 
@@ -867,7 +894,7 @@ async function submitAddForm() {
     }
 
     try {
-        await addParticipant(name, Number(amount), $("#add-noshare").checked);
+        await addParticipant(name, Number(amount), $("#add-noshare").checked, linkedUserId);
         $("#add-form").reset();
         show($("#form-error"), "");
         $("#add-name").focus();
