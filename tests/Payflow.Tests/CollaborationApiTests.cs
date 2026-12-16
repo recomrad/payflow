@@ -47,6 +47,12 @@ public sealed class CollaborationApiTests : IDisposable
 
     private HttpClient PetrovClient() => PayflowTestApp.AuthenticatedClient(_factory, PayflowTestApp.LoginAsync(_factory, "CODE_PETROV").GetAwaiter().GetResult());
 
+    private Guid UserId(string code)
+    {
+        using var client = PayflowTestApp.AuthenticatedClient(_factory, PayflowTestApp.LoginAsync(_factory, code).GetAwaiter().GetResult());
+        return client.GetFromJsonAsync<SessionInfo>("/api/session").GetAwaiter().GetResult().UserId!.Value;
+    }
+
     private static async Task<HttpResponseMessage> PostRequest(HttpClient client, Guid toUserId)
     {
         return await client.PostAsJsonAsync("/api/friends/request", new AddFriendPayload { ToUserId = toUserId });
@@ -153,4 +159,30 @@ public sealed class CollaborationApiTests : IDisposable
         Assert.Empty(await _ivan.GetFromJsonAsync<List<UserSearchDto>>("/api/users?q="));
         Assert.Empty(await _ivan.GetFromJsonAsync<List<UserSearchDto>>("/api/users"));
     }
+
+    /// <summary>Сценарий «пригласить зарегистрироваться и добавить в друзья»:
+    /// поиск находит ещё не друга (по имени), а после запроса+принятия он в друзьях.</summary>
+    [Fact]
+    public async Task SearchUsers_FindsRegisteredNonFriend_ByDisplayName()
+    {
+        var testA = UserId("CODE_USER_A");
+
+        var found = await _ivan.GetFromJsonAsync<List<UserSearchDto>>("/api/users?q=Тест%20А");
+        Assert.NotNull(found);
+        Assert.Contains(found, u => u.UserId == testA);
+
+        Assert.DoesNotContain((await GetFriends(_ivan)).Friends, f => f.OtherUserId == testA);
+
+        Assert.Equal(HttpStatusCode.OK, (await PostRequest(_ivan, testA)).StatusCode);
+
+        using var aClient = PetrovClientLike("CODE_USER_A");
+        Assert.Single((await GetFriends(aClient)).Incoming);
+        Assert.Equal(HttpStatusCode.OK, (await aClient.PostAsync("/api/friends/" + S(_ivanId) + "/accept", null)).StatusCode);
+
+        Assert.Contains((await GetFriends(_ivan)).Friends, f => f.OtherUserId == testA);
+        Assert.Contains((await GetFriends(aClient)).Friends, f => f.OtherUserId == _ivanId);
+    }
+
+    private HttpClient PetrovClientLike(string code) =>
+        PayflowTestApp.AuthenticatedClient(_factory, PayflowTestApp.LoginAsync(_factory, code).GetAwaiter().GetResult());
 }
