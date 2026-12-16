@@ -881,7 +881,10 @@ function pickSuggest(i) {
 
 async function submitAddForm(linkedUserId) {
     const name = $("#add-name").value;
-    const amount = $("#add-amount").value;
+    // Выбор имени из подсказок — осознанное действие: пустая сумма означает 0 ₽,
+    // а не «Введите сумму» (иначе выбор из списка выглядит «ничего не происходит»).
+    const rawAmount = $("#add-amount").value;
+    const amount = linkedUserId && String(rawAmount).trim() === "" ? "0" : rawAmount;
 
     const nameErr = validateName(name);
     const amountErr = nameErr ? null : validateAmount(amount);
