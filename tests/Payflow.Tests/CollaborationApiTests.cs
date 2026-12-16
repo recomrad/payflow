@@ -474,4 +474,101 @@ public sealed class CollaborationApiTests : IDisposable
         Assert.Equal(petrov.ToString(), body.RootElement.GetProperty("userId").GetString());
         Assert.Contains(await ParticipantsAsync(_ivan, ev), p => p.UserId == petrov && p.PaidAmount == 250);
     }
+
+    // ---------- Хозяин / гость: своя строка, своя роль, «Добавить себя» ----------
+
+    private sealed record ERow(Guid Id, string Name, string MyRole);
+
+    private static async Task<List<ERow>> EventsAsync(HttpClient client)
+    {
+        var resp = await client.GetAsync("/api/events");
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        using var doc = System.Text.Json.JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+        var rows = new List<ERow>();
+        foreach (var el in doc.RootElement.EnumerateArray())
+        {
+            rows.Add(new ERow(
+                el.GetProperty("id").GetGuid(),
+                el.GetProperty("name").GetString() ?? "",
+                el.TryGetProperty("myRole", out var r) ? (r.GetString() ?? "") : ""));
+        }
+        return rows;
+    }
+
+    /// <summary>«Добавить себя»: своя привязанная строка создаётся с суммой из
+    /// запроса, приглашение себе не отправляется, повторная привязка — 400.</summary>
+    [Fact]
+    public async Task AddSelf_AsParticipant_NoSelfInvite_NoDuplicates()
+    {
+        var ev = await CreateEventAsync("Своё мероприятие");
+
+        var add = await _ivan.PostAsJsonAsync($"/api/events/{ev}/participants", new
+        {
+            name = "Иван Иванов", paidAmount = 700, role = "participant", userId = _ivanId,
+        });
+        Assert.Equal(HttpStatusCode.Created, add.StatusCode);
+
+        using var body = System.Text.Json.JsonDocument.Parse(await add.Content.ReadAsStringAsync());
+        Assert.False(body.RootElement.GetProperty("invited").GetBoolean());
+        Assert.Equal(_ivanId.ToString(), body.RootElement.GetProperty("userId").GetString());
+        // Имя — снимок из профиля, а не текст из запроса.
+        Assert.Equal("Иван Иванов", body.RootElement.GetProperty("name").GetString());
+
+        // Себе приглашение не нужно: список ожидающих пуст.
+        using var pending = System.Text.Json.JsonDocument.Parse(await _ivan.GetStringAsync("/api/events/mine/pending"));
+        Assert.Equal(0, pending.RootElement.GetArrayLength());
+
+        var dup = await _ivan.PostAsJsonAsync($"/api/events/{ev}/participants", new
+        {
+            name = "Иван Иванов", paidAmount = 0, role = "participant", userId = _ivanId,
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, dup.StatusCode);
+
+        Assert.Single(await ParticipantsAsync(_ivan, ev), p => p.UserId == _ivanId && p.PaidAmount == 700);
+    }
+
+    /// <summary>Список мероприятий отдаёт мою роль: owner — своё, editor/viewer — гостевое.</summary>
+    [Fact]
+    public async Task EventList_CarriesMyRole_OwnerAndGuest()
+    {
+        var petrov = PetrovId();
+        var ev = await CreateEventAsync("Общий расчёт");
+
+        Assert.Equal("owner", (await EventsAsync(_ivan)).First(e => e.Id == ev).MyRole);
+
+        Assert.Equal(HttpStatusCode.OK, (await _ivan.PostAsJsonAsync($"/api/events/{ev}/share",
+            new { email = "petrov@example.com", role = "editor" })).StatusCode);
+
+        using var petrovClient = PetrovClientLike("CODE_PETROV");
+        Assert.Equal(HttpStatusCode.OK, (await petrovClient.PostAsync($"/api/events/{ev}/share/accept", null)).StatusCode);
+
+        // До принятия гостевого мероприятия в списке нет; после — есть, с ролью editor.
+        Assert.Equal("editor", (await EventsAsync(petrovClient)).First(e => e.Id == ev).MyRole);
+    }
+
+    /// <summary>Ответ со участниками несёт id владельца и id просмотревшего —
+    /// каждый зритель/гость может отметить свою строку.</summary>
+    [Fact]
+    public async Task Participants_Response_CarriesOwnerAndViewerId()
+    {
+        var ev = await CreateEventAsync("Расчёт с гостем");
+
+        using var ownerResp = await _ivan.GetAsync($"/api/events/{ev}/participants");
+        Assert.Equal(HttpStatusCode.OK, ownerResp.StatusCode);
+        using var ownerDoc = System.Text.Json.JsonDocument.Parse(await ownerResp.Content.ReadAsStringAsync());
+        Assert.Equal(_ivanId.ToString(), ownerDoc.RootElement.GetProperty("event").GetProperty("ownerUserId").GetString());
+        Assert.Equal(_ivanId.ToString(), ownerDoc.RootElement.GetProperty("myUserId").GetString());
+
+        var petrov = PetrovId();
+        Assert.Equal(HttpStatusCode.OK, (await _ivan.PostAsJsonAsync($"/api/events/{ev}/share",
+            new { email = "petrov@example.com", role = "viewer" })).StatusCode);
+        using var petrovClient = PetrovClientLike("CODE_PETROV");
+        Assert.Equal(HttpStatusCode.OK, (await petrovClient.PostAsync($"/api/events/{ev}/share/accept", null)).StatusCode);
+
+        using var guestResp = await petrovClient.GetAsync($"/api/events/{ev}/participants");
+        Assert.Equal(HttpStatusCode.OK, guestResp.StatusCode);
+        using var guestDoc = System.Text.Json.JsonDocument.Parse(await guestResp.Content.ReadAsStringAsync());
+        Assert.Equal(_ivanId.ToString(), guestDoc.RootElement.GetProperty("event").GetProperty("ownerUserId").GetString());
+        Assert.Equal(petrov.ToString(), guestDoc.RootElement.GetProperty("myUserId").GetString());
+    }
 }

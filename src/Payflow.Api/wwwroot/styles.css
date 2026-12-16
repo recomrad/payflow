@@ -476,3 +476,19 @@ td.zero {
     background: rgba(47, 111, 237, .12);
     color: var(--accent-dark);
 }
+
+
+/* Кто есть кто в списке участников: своя строка подсвечивается,
+   «хозяин» — владелец мероприятия, «друг» — привязанный гость. */
+.participant.is-me {
+    background: rgba(47, 111, 237, .08);
+    border-color: rgba(47, 111, 237, .35);
+}
+.badge.me {
+    background: var(--accent);
+    color: #fff;
+}
+.badge.owner {
+    background: rgba(217, 119, 6, .14);
+    color: #92400e;
+}

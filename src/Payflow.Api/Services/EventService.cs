@@ -30,21 +30,46 @@ public sealed class EventService
         _db = db;
     }
 
-    /// <summary>Мероприятия владельца в порядке создания, со счётчиком участников.</summary>
+    /// <summary>Мероприятия пользователя в порядке создания, со счётчиком участников
+    /// и моей ролью в нём: owner (хозяин) | editor | viewer (гость).</summary>
     public IReadOnlyList<EventDto> List(Guid userId)
     {
-        var memberIds = _db.EventMembers.Where(m => m.UserId == userId && !m.Pending).Select(m => m.EventId).ToList();
-        return _db.ExpenseEvents.AsNoTracking()
-            .Where(e => e.OwnerUserId == userId || memberIds.Contains(e.Id))
+        var memberRows = _db.EventMembers.Where(m => m.UserId == userId).ToList();
+        var roleByEvent = new Dictionary<Guid, string>();
+        foreach (var m in memberRows)
+        {
+            roleByEvent[m.EventId] = SharingRole(m.Role);
+        }
+        var acceptedIds = memberRows.Where(m => !m.Pending).Select(m => m.EventId).Distinct().ToList();
+
+        var events = _db.ExpenseEvents.AsNoTracking()
+            .Where(e => e.OwnerUserId == userId || acceptedIds.Contains(e.Id))
             .OrderBy(e => e.CreatedAtUtc)
             .ThenBy(e => e.Name)
-            .Select(e => new EventDto(
-                e.Id,
-                e.Name,
-                e.CreatedAtUtc,
-                e.UpdatedAtUtc,
-                e.Participants.Count()))
             .ToList();
+
+        var ids = events.Select(e => e.Id).ToList();
+        var counts = _db.EventParticipants
+            .Where(p => ids.Contains(p.EventId))
+            .GroupBy(p => p.EventId)
+            .Select(g => new { EventId = g.Key, Count = g.Count() })
+            .ToList()
+            .ToDictionary(x => x.EventId, x => x.Count);
+
+        return events.Select(e =>
+        {
+            counts.TryGetValue(e.Id, out var count);
+            var role = e.OwnerUserId == userId ? "owner"
+                : roleByEvent.TryGetValue(e.Id, out var r) ? r : "viewer";
+            return new EventDto(e.Id, e.Name, e.CreatedAtUtc, e.UpdatedAtUtc, count, role);
+        }).ToList();
+    }
+
+    /// <summary>Роль членства для клиента: owner | editor | viewer.</summary>
+    private static string SharingRole(string? role)
+    {
+        var r = (role ?? "viewer").Trim().ToLowerInvariant();
+        return r is "owner" or "editor" ? r : "viewer";
     }
 
     /// <summary>

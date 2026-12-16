@@ -325,7 +325,9 @@ public static class PayflowEndpoints
             var list = svc.List(eventId);
             return Results.Ok(new
             {
-                @event = new { id = ev.Id, name = ev.Name },
+                @event = new { id = ev.Id, name = ev.Name, ownerUserId = ev.OwnerUserId },
+                // myUserId — чтобы каждый зритель/гость видел свою строку в списке.
+                myUserId = scope.User.Id,
                 count = list.Count,
                 maxParticipants = ParticipantInput.MaxParticipants,
                 participants = list

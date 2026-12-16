@@ -21,7 +21,9 @@ public sealed record EventDto(
     string Name,
     DateTime CreatedAtUtc,
     DateTime UpdatedAtUtc,
-    int ParticipantCount);
+    int ParticipantCount,
+    // Моя роль в мероприятии: owner (хозяин) | editor | viewer (гость).
+    string MyRole = "viewer");
 
 /// <summary>Создание мероприятия. Пустое название — стандартное «Мероприятие».</summary>
 /// <summary>Член мероприятия (доступ шаринга): роль, владелец, время вступления.</summary>

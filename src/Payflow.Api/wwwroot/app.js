@@ -99,6 +99,10 @@ let events = [];            // мероприятия (локальные или
 let currentEventId = null;  // id активного мероприятия
 let participants = [];      // участники активного мероприятия
 let maxParticipants = 100;
+// Кто есть кто в списке участников: id владельца мероприятия и мой id.
+// Приходят с ответом /participants — поэтому «вы» видит свою строку любой ролью.
+let eventOwnerUserId = null;
+let myUserIdFromServer = null;
 
 function defaultLocalEvent(name) {
     const now = new Date().toISOString();
@@ -239,7 +243,10 @@ function renderEventSelect() {
     for (const ev of events) {
         const opt = document.createElement("option");
         opt.value = ev.id;
-        opt.textContent = ev.name;
+        // Различие: своё мероприятие (я хозяин) или чужое, где я в гостях.
+        const role = ev.myRole || null;
+        opt.textContent = role === "owner" ? `${ev.name} — моё`
+            : (role ? `${ev.name} — гость` : ev.name);
         sel.appendChild(opt);
     }
     if (currentEventId && getEvent(currentEventId)) {
@@ -387,6 +394,8 @@ function setCounter() {
     $("#add-name").disabled = atLimit;
     $("#add-amount").disabled = atLimit;
     $("#add-noshare").disabled = atLimit;
+    const selfBtn = $("#add-self-btn");
+    if (selfBtn) selfBtn.disabled = atLimit;
     show($("#limit-hint"), atLimit ? `Достигнут лимит: ${maxParticipants} участников.` : "");
 }
 
@@ -415,11 +424,31 @@ function renderList() {
             li.appendChild(flag);
         }
 
-        if (p.userId) {
+        // Кто в списке: «вы» — своя строка (видна каждому зрителю/гостю),
+        // «хозяин» — владелец мероприятия, «друг» — привязанный гость.
+        const isMe = !!p.userId && !!myUserIdFromServer && p.userId === myUserIdFromServer;
+        const isOwner = !!p.userId && !!eventOwnerUserId && p.userId === eventOwnerUserId;
+
+        if (isMe) {
+            li.classList.add("is-me");
+            const me = document.createElement("span");
+            me.className = "badge me";
+            me.textContent = "вы";
+            me.title = "Это вы в списке участников";
+            li.appendChild(me);
+        }
+        if (isOwner) {
+            const owner = document.createElement("span");
+            owner.className = "badge owner";
+            owner.textContent = "хозяин";
+            owner.title = "Владелец мероприятия";
+            li.appendChild(owner);
+        }
+        if (p.userId && !isMe && !isOwner) {
             const link = document.createElement("span");
             link.className = "badge linked";
             link.textContent = "друг";
-            link.title = "Привязан к аккаунту: видит мероприятие после принятия приглашения";
+            link.title = "Привязан к аккаунту (гость мероприятия)";
             li.appendChild(link);
         }
 
@@ -534,6 +563,8 @@ async function loadParticipants() {
 
     if (dataMode === "local") {
         participants = ev.participants;
+        eventOwnerUserId = null;
+        myUserIdFromServer = null;
         if (ev.settings.roundingMode) {
             $("#mode").value = ev.settings.roundingMode;
         }
@@ -544,6 +575,8 @@ async function loadParticipants() {
     const data = await api(`/api/events/${currentEventId}/participants`);
     participants = data.participants || [];
     maxParticipants = data.maxParticipants || 100;
+    eventOwnerUserId = (data.event && data.event.ownerUserId) || null;
+    myUserIdFromServer = data.myUserId || (sessionInfo && sessionInfo.userId) || null;
     renderList();
 }
 
@@ -913,6 +946,27 @@ $("#add-form").addEventListener("submit", (e) => {
     submitAddForm();
 });
 
+// «Добавить себя»: привязанная строка с моим id; сумма — из поля «Внёс, ₽»
+// (пусто → 0), имя берёт сервер снимком из профиля.
+$("#add-self-btn").addEventListener("click", async () => {
+    const userId = sessionInfo && sessionInfo.userId;
+    if (!userId) return;
+    hideSuggest();
+    const raw = $("#add-amount").value;
+    const amount = String(raw).trim() === "" ? "0" : raw;
+    const err = validateAmount(amount);
+    if (err) {
+        show($("#form-error"), err);
+        return;
+    }
+    show($("#form-error"), "");
+    try {
+        await addParticipant(sessionInfo.userName || "Я", amount, $("#add-noshare").checked, userId);
+    } catch (e2) {
+        show($("#form-error"), e2.message);
+    }
+});
+
 $("#add-name").addEventListener("input", () => {
     clearTimeout(suggestTimer);
     suggestTimer = setTimeout(updateSuggest, 150);
@@ -1051,6 +1105,10 @@ function updateAuthUi() {
     const loginBtn = $("#login-btn");
     const logoutBtn = $("#logout-btn");
     const friendsBtn = $("#friends-btn");
+    // «Добавить себя» имеет смысл только с аккаунтом: в локальном режиме
+    // participants-строки не привязаны к пользователю.
+    const selfBtn = $("#add-self-btn");
+    if (selfBtn) selfBtn.hidden = !(sessionInfo && sessionInfo.authenticated && sessionInfo.userId);
     if (sessionInfo.authenticated) {
         loginBtn.hidden = true;
         logoutBtn.hidden = false;

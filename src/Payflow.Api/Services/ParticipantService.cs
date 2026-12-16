@@ -70,18 +70,19 @@ public sealed class ParticipantService
             {
                 throw new ValidationException("Пользователь не найден.");
             }
-            if (targetUserId.Value == actorUserId)
-            {
-                throw new ValidationException("Себя привязывать не нужно — вы уже участник мероприятия.");
-            }
 
-            var hasAccess = _db.Friends.Any(f => (f.UserId == actorUserId && f.FriendUserId == targetUserId.Value) ||
-                                                (f.UserId == targetUserId.Value && f.FriendUserId == actorUserId)) ||
-                            _db.EventMembers.Any(m => m.EventId == eventId && m.UserId == targetUserId.Value);
-            if (!hasAccess)
+            // Себя привязать можно (кнопка «Добавить себя»): доступ есть у самого
+            // действия, проверку «друг/член» для себя пропускаем.
+            if (targetUserId.Value != actorUserId)
             {
-                throw new ValidationException(
-                    "Привязать участника можно только другу или пользователю с доступом к мероприятию.");
+                var hasAccess = _db.Friends.Any(f => (f.UserId == actorUserId && f.FriendUserId == targetUserId.Value) ||
+                                                    (f.UserId == targetUserId.Value && f.FriendUserId == actorUserId)) ||
+                                _db.EventMembers.Any(m => m.EventId == eventId && m.UserId == targetUserId.Value);
+                if (!hasAccess)
+                {
+                    throw new ValidationException(
+                        "Привязать участника можно только другу или пользователю с доступом к мероприятию.");
+                }
             }
 
             if (_db.EventParticipants.Any(p => p.EventId == eventId && p.UserId == targetUserId.Value))
@@ -96,8 +97,12 @@ public sealed class ParticipantService
 
             var defaultRole = _db.ExpenseEvents.Where(e => e.Id == eventId)
                 .Select(e => e.DefaultParticipantRole).FirstOrDefault();
-            invited = _events.EnsurePendingInvite(eventId, targetUserId.Value,
-                payload.InviteRole ?? defaultRole).Invited;
+            // Себя приглашать не нужно: доступ уже есть (иначе владелец получил бы
+            // приглашение в собственное мероприятие).
+            invited = targetUserId.Value == actorUserId
+                ? false
+                : _events.EnsurePendingInvite(eventId, targetUserId.Value,
+                      payload.InviteRole ?? defaultRole).Invited;
         }
 
         int maxPosition = _db.EventParticipants
