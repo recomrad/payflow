@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Payflow — расчёт скидываний</title>
-  <link rel="stylesheet" href="styles.css?v=8">
+  <link rel="stylesheet" href="styles.css?v=11">
   <style>
     /* ---- Панель «Друзья»: выезжающая панель поверх контента ----
        На широких экранах — справа сверху, на узких (телефон) — нижний лист
@@ -86,6 +86,7 @@
         <button type="button" class="btn small danger" id="event-delete-btn">Удалить</button>
       </span>
     </div>
+    <p class="hint" id="event-role-hint" hidden></p>
     <form id="event-name-form" class="event-name-form" hidden novalidate>
       <label class="event-name-label" for="event-name-input" id="event-name-label">Название (необязательно):</label>
       <input type="text" id="event-name-input" name="event-name" maxlength="100" autocomplete="off"
@@ -127,6 +128,7 @@
                 title="Добавить себя в участники с суммой из поля «Внёс, ₽»">Добавить себя</button>
       </form>
 
+      <p class="hint" id="view-only-hint" hidden></p>
       <p class="hint" id="limit-hint" hidden>Достигнут лимит: 100 участников.</p>
       <p class="error" id="form-error" role="alert" hidden></p>
 
@@ -184,7 +186,7 @@
        Удаление мероприятия удаляет и его участников — действие необратимо.</p>
   </footer>
 
-  <script src="app.js?v=8"></script>
-  <script src="app-friends.js?v=8"></script>
+  <script src="app.js?v=11"></script>
+  <script src="app-friends.js?v=11"></script>
 </body>
 </html>

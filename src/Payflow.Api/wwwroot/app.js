@@ -10,7 +10,9 @@ function fmtRub(n) {
 
 function show(el, text) {
     el.hidden = !text;
-    if (text) el.textContent = text;
+    // Пустой текст очищаем: иначе в DOM остаётся старая подсказка
+    // (элемент скрыт, но текст «висит» и всплывает при следующей показе).
+    el.textContent = text || "";
 }
 
 // Обёртка над fetch: разбирает JSON, при ошибке сервера — бросает
@@ -103,6 +105,8 @@ let maxParticipants = 100;
 // Приходят с ответом /participants — поэтому «вы» видит свою строку любой ролью.
 let eventOwnerUserId = null;
 let myUserIdFromServer = null;
+// Можно ли менять состав: false у зрителя (сервер отдаёт canEdit в /api/events/{id}).
+let eventCanEdit = true;
 
 function defaultLocalEvent(name) {
     const now = new Date().toISOString();
@@ -252,6 +256,22 @@ function renderEventSelect() {
     if (currentEventId && getEvent(currentEventId)) {
         sel.value = currentEventId;
     }
+    updateEventActions();
+}
+
+// Кнопки имени/удаления имеют смысл только для владельца: у гостевого
+// мероприятия сервер ответит 404, поэтому кнопки скрываем и объясняем почему.
+// В локальном режиме аккаунта нет — все мероприятия «мои».
+function updateEventActions() {
+    const ev = getCurrentEvent();
+    const role = ev ? (ev.myRole || null) : null;
+    const isOwner = role === null || role === "owner";
+
+    $("#event-rename-btn").hidden = !isOwner;
+    $("#event-delete-btn").hidden = !isOwner;
+    show($("#event-role-hint"), isOwner
+        ? ""
+        : "Гостевое мероприятие: только просмотр. Переименование и удаление доступны владельцу.");
 }
 
 async function listEventsServer() {
@@ -377,6 +397,9 @@ function hideEventNameForm() {
 
 async function switchEvent(id) {
     if (id === currentEventId) return;
+    // форму имени закрываем: она привязана к предыдущему мероприятию,
+    // иначе «Переименовать» выглядит доступным, хотя цель уже другая.
+    hideEventNameForm();
     currentEventId = id;
     if (dataMode === "local") writeLocalState();
     await loadCurrentEventData();
@@ -402,6 +425,7 @@ function setCounter() {
 function renderList() {
     const ul = $("#list");
     ul.innerHTML = "";
+    updateEditAvailability();
 
     for (const p of participants) {
         const li = document.createElement("li");
@@ -455,17 +479,19 @@ function renderList() {
         const actions = document.createElement("span");
         actions.className = "actions";
 
-        const editBtn = document.createElement("button");
-        editBtn.className = "btn small";
-        editBtn.textContent = "Изменить";
-        editBtn.addEventListener("click", () => renderEditForm(li, p));
+        if (eventCanEdit) {
+            const editBtn = document.createElement("button");
+            editBtn.className = "btn small";
+            editBtn.textContent = "Изменить";
+            editBtn.addEventListener("click", () => renderEditForm(li, p));
 
-        const delBtn = document.createElement("button");
-        delBtn.className = "btn small danger";
-        delBtn.textContent = "Удалить";
-        delBtn.addEventListener("click", () => removeParticipant(p.id));
+            const delBtn = document.createElement("button");
+            delBtn.className = "btn small danger";
+            delBtn.textContent = "Удалить";
+            delBtn.addEventListener("click", () => removeParticipant(p.id));
 
-        actions.append(editBtn, delBtn);
+            actions.append(editBtn, delBtn);
+        }
         li.append(name, amount, actions);
         ul.appendChild(li);
     }
@@ -1018,12 +1044,16 @@ $("#event-new-btn").addEventListener("click", () => showEventNameForm("create", 
 $("#event-rename-btn").addEventListener("click", () => {
     const ev = getCurrentEvent();
     if (!ev) return;
+    // Кнопка скрыта у гостевого мероприятия, но проверку дублируем:
+    // сервер всё равно ответит 404, лучше не открывать форму.
+    if (ev.myRole && ev.myRole !== "owner") return;
     showEventNameForm("rename", ev.id, ev.name);
 });
 
 $("#event-delete-btn").addEventListener("click", async () => {
     const ev = getCurrentEvent();
     if (!ev) return;
+    if (ev.myRole && ev.myRole !== "owner") return;
     try {
         await deleteEvent(ev.id);
         await afterEventListChanged();
@@ -1069,10 +1099,38 @@ async function afterEventListChanged() {
 }
 
 // Загрузка данных активного мероприятия (участники + настройки).
+// Права загружаем ПЕРВЫМИ: renderList() решает, показывать ли кнопки
+// изменения, и должен видеть актуальный canEdit, а не прошлое значение.
 async function loadCurrentEventData() {
+    await loadEventAccess();
     await loadParticipants();
     await loadSettings();
     renderEventSelect();
+}
+
+// Права на изменение состава: /api/events/{id} отдаёт canEdit (владелец/редактор —
+// true, зритель — false). В локальном режиме состав всегда мой.
+async function loadEventAccess() {
+    if (dataMode === "local") {
+        eventCanEdit = true;
+        return;
+    }
+    try {
+        const data = await api(`/api/events/${currentEventId}`);
+        eventCanEdit = data.canEdit !== false;
+    } catch {
+        eventCanEdit = true; // не прячем интерфейс из-за сброса сети
+    }
+}
+
+// Действия, которые сейчас недоступны, не должны выглядеть доступными:
+// у зрителя скрыты форма добавления и кнопки «Изменить»/«Удалить».
+function updateEditAvailability() {
+    const canEdit = eventCanEdit;
+    $("#add-form").hidden = !canEdit;
+    show($("#view-only-hint"), canEdit
+        ? ""
+        : "Мероприятие только для просмотра: состав меняет владелец или редактор.");
 }
 
 // Автоматический пересчёт: после каждого добавления/удаления/изменения
