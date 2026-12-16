@@ -74,7 +74,7 @@
 
     function eventOptions() {
         var cur = currentEventId();
-        var html = '<option value="">— мероприятие —</option>';
+        var html = '<option value="">мероприятие</option>';
         (eventsCache || []).forEach(function (e) {
             if (!e || !e.id) return;
             html += '<option value="' + esc(e.id) + '"' + (cur === e.id ? ' selected' : '') + '>' +

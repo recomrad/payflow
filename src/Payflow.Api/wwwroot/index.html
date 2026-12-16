@@ -4,16 +4,60 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Payflow — расчёт скидываний</title>
-  <link rel="stylesheet" href="styles.css?v=4">
+  <link rel="stylesheet" href="styles.css?v=6">
   <style>
-    .friends-panel { position: fixed; right: 12px; top: 64px; z-index: 60; width: 340px; max-height: 500px; overflow: auto;
-      background: #fff; border: 1px solid #ddd; border-radius: 10px; box-shadow: 0 6px 18px rgba(0,0,0,.12); padding: 8px 10px; }
-    .friends-head { display: flex; align-items: center; justify-content: space-between; font-weight: 600; padding: 4px 0; }
-    .friends-section { padding: 6px 0; }
-    .friends-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid #eee; }
-    .friends-row .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    /* ---- Панель «Друзья»: выезжающая панель поверх контента ----
+       На широких экранах — справа сверху, на узких (телефон) — нижний лист
+       на всю ширину. Затемнение под панелью: тап мимо закрывает. */
+    .friends-backdrop { position: fixed; inset: 0; z-index: 55; background: rgba(16, 24, 40, .35); }
+
+    .friends-panel {
+      position: fixed; right: 12px; top: 64px; z-index: 60;
+      width: min(420px, calc(100vw - 24px));
+      max-height: calc(100vh - 80px);
+      overflow: auto; overscroll-behavior: contain;
+      background: #fff; border: 1px solid #ddd; border-radius: 12px;
+      box-shadow: 0 10px 30px rgba(16, 24, 40, .18);
+      padding: 10px 12px 14px;
+      transform: translateX(10px); opacity: .97;
+      transition: transform .18s ease, opacity .18s ease;
+    }
+    .friends-panel.is-open { transform: none; opacity: 1; }
+
+    .friends-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: 600; padding: 2px 0 8px; }
+    .friends-head .btn { flex: 0 0 auto; }
+    .friends-section { padding: 8px 0; border-top: 1px solid #eee; }
+    .friends-section > b { display: block; padding: 2px 0 6px; font-size: .95rem; }
+
+    .friends-search {
+      display: block; width: 100%; box-sizing: border-box;
+      padding: 8px 10px; border: 1px solid #d8dee6; border-radius: 8px;
+      font-size: 1rem; color: #1c2430;
+    }
+
+    /* Строка: имя — отдельной строкой. Previously (flex: 1 в одну строку)
+       два селекта и две кнопки выжимали имя в нулевую ширину — его не было видно. */
+    .friends-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 0; border-bottom: 1px solid #eee; }
+    .friends-row:last-child { border-bottom: 0; }
+    .friends-row .name { flex: 1 1 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+    .friends-row select {
+      flex: 1 1 130px; min-width: 0; padding: 6px 8px;
+      border: 1px solid #d8dee6; border-radius: 8px;
+      font-size: .9rem; background: #fff; color: #1c2430;
+    }
+    .friends-row .btn { flex: 0 0 auto; }
     .badge { background: #2563eb; color: #fff; border-radius: 10px; padding: 1px 7px; font-size: 11px; margin-left: 4px; }
     .friends-empty { color: #888; font-size: 13px; padding: 4px 0; }
+
+    @media (max-width: 719px) {
+      .friends-panel {
+        left: 0; right: 0; bottom: 0; top: auto;
+        width: auto; max-height: 78vh;
+        border-radius: 12px 12px 0 0;
+        transform: translateY(14px);
+      }
+      .friends-panel.is-open { transform: none; }
+    }
   </style>
 </head>
 <body>
@@ -122,9 +166,10 @@
     </section>
   </main>
 
+  <div id="friends-backdrop" class="friends-backdrop" hidden></div>
   <div id="friends-panel" class="friends-panel" hidden>
     <div class="friends-head"><span>Друзья <span id="friends-panel-count" class="badge">0/200</span></span><button type="button" class="btn small" id="friends-close">×</button></div>
-    <input type="text" id="friend-search" class="field grow" placeholder="Поиск: друзья и члены ваших мероприятий" autocomplete="off">
+    <input id="friend-search" class="friends-search" type="text" placeholder="Поиск" autocomplete="off">
     <div id="friend-search-results"></div>
     <div class="friends-section"><b>Друзья</b><div id="friends-list"></div></div>
     <div class="friends-section"><b>Входящие</b><div id="friends-incoming"></div></div>
@@ -137,7 +182,7 @@
        Удаление мероприятия удаляет и его участников — действие необратимо.</p>
   </footer>
 
-  <script src="app.js?v=4"></script>
-  <script src="app-friends.js?v=4"></script>
+  <script src="app.js?v=6"></script>
+  <script src="app-friends.js?v=6"></script>
 </body>
 </html>

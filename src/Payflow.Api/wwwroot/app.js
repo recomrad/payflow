@@ -1076,21 +1076,39 @@ $("#logout-btn").addEventListener("click", async () => {
         window.location.href = "/";
     }
 });
-$("#friends-btn").addEventListener("click", function () {
-    var panel = $("#friends-panel");
-    // Кнопка «Друзья» — переключатель: закрыть панель можно и крестиком, и повторным нажатием.
-    if (panel && panel.hidden === false) {
+// Панель «Друзья»: выезжающая панель поверх контента + затемнение (тап мимо закрывает).
+function setFriendsPanelVisible(visible) {
+    const panel = $("#friends-panel");
+    const backdrop = $("#friends-backdrop");
+    if (!panel) return;
+    if (visible) {
+        panel.hidden = false;
+        if (backdrop) backdrop.hidden = false;
+        requestAnimationFrame(() => panel.classList.add("is-open"));
+        if (window.PayflowFriends) window.PayflowFriends.open();
+    } else {
+        panel.classList.remove("is-open");
         panel.hidden = true;
+        if (backdrop) backdrop.hidden = true;
         if (window.PayflowFriends) window.PayflowFriends.close();
-        return;
     }
-    if (panel) panel.hidden = false;
-    if (window.PayflowFriends) window.PayflowFriends.open();
+}
+window.pfSetFriendsPanel = setFriendsPanelVisible;
+
+$("#friends-btn").addEventListener("click", function () {
+    const panel = $("#friends-panel");
+    // Кнопка «Друзья» — переключатель: закрыть панель можно и крестиком, и повторным нажатием.
+    setFriendsPanelVisible(!(panel && panel.hidden === false));
 });
 $("#friends-close").addEventListener("click", function () {
-    var panel = $("#friends-panel");
-    if (panel) panel.hidden = true;
-    if (window.PayflowFriends) window.PayflowFriends.close();
+    setFriendsPanelVisible(false);
+});
+const friendsBackdrop = $("#friends-backdrop");
+if (friendsBackdrop) friendsBackdrop.addEventListener("click", () => setFriendsPanelVisible(false));
+document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    const panel = $("#friends-panel");
+    if (panel && panel.hidden === false) setFriendsPanelVisible(false);
 });
 // живой счётчик друзей в шапке (фаза 2+)
 window.pfCurrentEventId = function () {
