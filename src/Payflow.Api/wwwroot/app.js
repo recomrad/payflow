@@ -16,7 +16,9 @@ function show(el, text) {
 }
 
 // Обёртка над fetch: разбирает JSON, при ошибке сервера — бросает
-// с его русским сообщением (поле "error").
+// с его русским сообщением. Сервер отдаёт текст ошибки то в поле "error"
+// (глобальный обработчик исключений), то в "message" (инлайн-ответы
+// эндпоинтов) — читаем оба, иначе пользователь видит «Ошибка 400».
 async function api(path, options = {}) {
     const resp = await fetch(path, {
         headers: { "Content-Type": "application/json" },
@@ -30,7 +32,7 @@ async function api(path, options = {}) {
     }
 
     if (!resp.ok) {
-        const msg = (body && body.error) || `Ошибка ${resp.status}`;
+        const msg = (body && (body.error || body.message)) || `Ошибка ${resp.status}`;
         throw new Error(msg);
     }
     return body;

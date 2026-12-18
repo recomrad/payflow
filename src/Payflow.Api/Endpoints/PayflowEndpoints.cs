@@ -160,8 +160,10 @@ public static class PayflowEndpoints
         g.MapDelete("/friends/request/{toUserId:guid}", (IAppScope scope, Guid toUserId, FriendService svc) =>
             Results.Ok(svc.Cancel(scope.User.Id, toUserId)));
 
-        // Поиск пользователей — ТОЛЬКО друзья + члены мероприятий, где я владелец.
-        // Пустой q — пустой список (каталога всех пользователей нет).
+        // Поиск пользователей: совпадение по имени или email среди зарегистрированных
+        // (кандидаты ограничены UserService.SearchCandidateLimit), приоритет — совпадение
+        // с начала строки, затем друзья; не более 10. Пустой q — пустой список.
+        // Каталога всех пользователей нет: UI показывает только найденное.
         g.MapGet("/users", async (IAppScope scope, UserService users, [FromQuery] string? q) =>
             Results.Ok(await users.SearchPeopleAsync(q, scope.User.Id)));
 
