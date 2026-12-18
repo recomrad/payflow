@@ -134,7 +134,7 @@ public static class PayflowEndpoints
                 var byEmail = await users.FindUserIdByTextAsync(payload?.Email, scope.User.Id);
                 if (byEmail is null)
                 {
-                    return Results.BadRequest(new { message = "Укажите toUserId, email или имя зарегистрированного пользователя." });
+                    return Results.BadRequest(new { error = "Укажите toUserId, email или имя зарегистрированного пользователя." });
                 }
 
                 toUserId = byEmail;
@@ -174,7 +174,7 @@ public static class PayflowEndpoints
         g.MapGet("/events/{id:guid}", (IAppScope scope, Guid id, EventService svc, SettingsService settings) =>
         {
             var ev = svc.GetOwnedOrMember(scope.User.Id, id);
-            if (ev is null) return Results.NotFound(new { message = "Мероприятие не найдено." });
+            if (ev is null) return Results.NotFound(new { error = "Мероприятие не найдено." });
             var canEdit = svc.CanEdit(scope.User.Id, id);
             return Results.Ok(new
             {
@@ -196,7 +196,7 @@ public static class PayflowEndpoints
         {
             if (userId is null)
             {
-                return Results.Json(new { message = "Укажите пользователя (userId)." }, statusCode: 400);
+                return Results.Json(new { error = "Укажите пользователя (userId)." }, statusCode: 400);
             }
 
             return Results.Ok(svc.Invitable(scope.User.Id, userId.Value));
@@ -213,23 +213,19 @@ public static class PayflowEndpoints
         g.MapPatch("/events/{id:guid}", (IAppScope scope, Guid id, EventService svc, RenameEventPayload? payload) =>
             Results.Ok(svc.Rename(scope.User.Id, id, payload?.Name)));
 
-        // Список членов мероприятия (шаринг): владелец + назначенные роли; 404 несуществующее,
-        // 403 не владелец/не член. Видят владелец и любой член (роли возвращаются для решения UI).
+        // Список членов мероприятия (шаринг): владелец + назначенные роли.
+        // Видят владелец и любой член (роли возвращаются для решения UI);
+        // постороннему — 404. Исключения здесь не ловим: их обрабатывает
+        // глобальный обработчик (единый формат {"error": …} + запись в лог),
+        // иначе текст внутреннего исключения утекает в ответ как problem+json.
         g.MapGet("/events/{id:guid}/members", (IAppScope scope, Guid id, EventService svc) =>
         {
-            try
+            if (!svc.ExistsForUser(scope.User.Id, id))
             {
-                if (!svc.ExistsForUser(scope.User.Id, id))
-                {
-                    return Results.NotFound(new { message = "Мероприятие не найдено." });
-                }
+                return Results.NotFound(new { error = "Мероприятие не найдено." });
+            }
 
-                return Results.Ok(svc.ListMembers(scope.User.Id, id));
-            }
-            catch (Exception ex)
-            {
-                return Results.Problem(ex.Message);
-            }
+            return Results.Ok(svc.ListMembers(scope.User.Id, id));
         });
 
         // Выдать/сменить роль члена (только владелец): { userId, role: viewer|editor }.
@@ -237,11 +233,11 @@ public static class PayflowEndpoints
         g.MapPost("/events/{id:guid}/members", (IAppScope scope, Guid id, EventService svc, AddEventMemberPayload? payload) =>
         {
             var deny = svc.RequireEditAccess(scope.User.Id, id);
-            if (deny.HasValue) return Results.Json(new { message = deny.Value.Message }, statusCode: deny.Value.Code);
+            if (deny.HasValue) return Results.Json(new { error = deny.Value.Message }, statusCode: deny.Value.Code);
             var target = payload?.UserId;
             if (target is null || target == Guid.Empty)
             {
-                return Results.BadRequest(new { message = "userId обязателен." });
+                return Results.BadRequest(new { error = "userId обязателен." });
             }
 
             try
@@ -251,7 +247,7 @@ public static class PayflowEndpoints
             }
             catch (ValidationException ex)
             {
-                return Results.BadRequest(new { message = ex.Message });
+                return Results.BadRequest(new { error = ex.Message });
             }
         });
 
@@ -260,7 +256,7 @@ public static class PayflowEndpoints
         {
             if (!svc.ExistsForUser(scope.User.Id, id))
             {
-                return Results.NotFound(new { message = "Мероприятие не найдено." });
+                return Results.NotFound(new { error = "Мероприятие не найдено." });
             }
 
             try
@@ -270,7 +266,7 @@ public static class PayflowEndpoints
             }
             catch (ValidationException ex)
             {
-                return Results.BadRequest(new { message = ex.Message });
+                return Results.BadRequest(new { error = ex.Message });
             }
         });
 
@@ -280,7 +276,7 @@ public static class PayflowEndpoints
             var target = payload?.UserId;
             if (target is null || target == Guid.Empty)
             {
-                return Results.BadRequest(new { message = "userId обязателен." });
+                return Results.BadRequest(new { error = "userId обязателен." });
             }
 
             try
@@ -290,7 +286,7 @@ public static class PayflowEndpoints
             }
             catch (ValidationException ex)
             {
-                return Results.BadRequest(new { message = ex.Message });
+                return Results.BadRequest(new { error = ex.Message });
             }
         });
 
@@ -305,11 +301,11 @@ public static class PayflowEndpoints
         g.MapPost("/events/{id:guid}/share", (IAppScope scope, Guid id, EventService svc, UserService users, ShareEventPayload? payload) =>
         {
             var deny = svc.RequireEditAccess(scope.User.Id, id);
-            if (deny.HasValue) return Results.Json(new { message = deny.Value.Message }, statusCode: deny.Value.Code);
+            if (deny.HasValue) return Results.Json(new { error = deny.Value.Message }, statusCode: deny.Value.Code);
             var target = users.GetByEmailOrDisplay(payload?.Email ?? string.Empty);
-            if (target is null) return Results.NotFound(new { message = "Пользователь не найден." });
+            if (target is null) return Results.NotFound(new { error = "Пользователь не найден." });
             try { svc.InviteShare(scope.User.Id, id, target.Id, payload?.Role); }
-            catch (ValidationException ex) { return Results.BadRequest(new { message = ex.Message }); }
+            catch (ValidationException ex) { return Results.BadRequest(new { error = ex.Message }); }
             return Results.Ok(new { role = payload?.Role ?? "viewer" });
         });
 
@@ -323,7 +319,7 @@ public static class PayflowEndpoints
         g.MapPost("/events/{id:guid}/share/accept", (IAppScope scope, Guid id, EventService svc) =>
         {
             try { svc.AcceptShare(scope.User.Id, id); return Results.Ok(new { joined = true }); }
-            catch (ValidationException ex) { return Results.BadRequest(new { message = ex.Message }); }
+            catch (ValidationException ex) { return Results.BadRequest(new { error = ex.Message }); }
         });
 
         // Отклонить приглашение (удалить строку-приглашение; действующего члена не выгоняет).
@@ -345,7 +341,7 @@ public static class PayflowEndpoints
         g.MapGet("/events/{eventId:guid}/participants", (IAppScope scope, Guid eventId, EventService events, ParticipantService svc) =>
         {
             var ev = events.GetOwnedOrMember(scope.User.Id, eventId);
-            if (ev is null) return Results.NotFound(new { message = "Мероприятие не найдено." });
+            if (ev is null) return Results.NotFound(new { error = "Мероприятие не найдено." });
             var list = svc.List(eventId);
             return Results.Ok(new
             {
@@ -368,7 +364,7 @@ public static class PayflowEndpoints
             var deny = events.RequireEditAccess(scope.User.Id, eventId);
             if (deny.HasValue)
             {
-                return Results.Json(new { message = deny.Value.Message }, statusCode: deny.Value.Code);
+                return Results.Json(new { error = deny.Value.Message }, statusCode: deny.Value.Code);
             }
 
             var (p, invited) = svc.Create(eventId, payload, scope.User.Id, payload.UserId);
@@ -381,7 +377,7 @@ public static class PayflowEndpoints
             var deny = events.RequireEditAccess(scope.User.Id, eventId);
             if (deny.HasValue)
             {
-                return Results.Json(new { message = deny.Value.Message }, statusCode: deny.Value.Code);
+                return Results.Json(new { error = deny.Value.Message }, statusCode: deny.Value.Code);
             }
 
             var p = svc.Update(eventId, id, payload);
@@ -393,7 +389,7 @@ public static class PayflowEndpoints
             var deny = events.RequireEditAccess(scope.User.Id, eventId);
             if (deny.HasValue)
             {
-                return Results.Json(new { message = deny.Value.Message }, statusCode: deny.Value.Code);
+                return Results.Json(new { error = deny.Value.Message }, statusCode: deny.Value.Code);
             }
 
             svc.Delete(eventId, id);

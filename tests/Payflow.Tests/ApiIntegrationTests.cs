@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Payflow.Api.Models;
@@ -636,6 +637,47 @@ public sealed class ApiIntegrationTests : IDisposable
             roundingMode = "weird",
         });
         Assert.Equal(HttpStatusCode.BadRequest, r.StatusCode);
+    }
+
+    // ---------- Единый формат ошибок ----------
+
+    /// <summary>
+    /// Все ошибки API отдаются в виде {"error": "&lt;текст&gt;"} — и инлайн-ответами
+    /// эндпоинтов, и глобальным обработчиком исключений; поля "message" в телах
+    /// нет (фронтенд читает только "error").
+    /// </summary>
+    [Fact]
+    public async Task ApiErrors_UseSingleErrorField_NotMessage()
+    {
+        static async Task AssertErrorShape(HttpResponseMessage r)
+        {
+            var body = JsonDocument.Parse(r.Content.ReadAsStringAsync().GetAwaiter().GetResult()).RootElement.Clone();
+            Assert.False(body.TryGetProperty("message", out _),
+                $"В ответе есть поле message: {body.GetRawText()}");
+            Assert.False(string.IsNullOrWhiteSpace(body.GetProperty("error").GetString()));
+        }
+
+        // 400 — инлайн-ответ эндпоинта (не передан userId)
+        var inline = await _client.GetAsync("/api/events/invitable");
+        Assert.Equal(HttpStatusCode.BadRequest, inline.StatusCode);
+        await AssertErrorShape(inline);
+
+        // 404 — инлайн-ответ эндпоинта (мероприятие не найдено)
+        var notFound = await _client.GetAsync($"/api/events/{Guid.NewGuid()}");
+        Assert.Equal(HttpStatusCode.NotFound, notFound.StatusCode);
+        await AssertErrorShape(notFound);
+
+        // 404 — глобальный обработчик (NotFoundException из сервиса)
+        var patch = await _client.PatchAsync($"/api/events/{Guid.NewGuid()}",
+            new StringContent("{}", Encoding.UTF8, "application/json"));
+        Assert.Equal(HttpStatusCode.NotFound, patch.StatusCode);
+        await AssertErrorShape(patch);
+
+        // 401 — глобальный обработчик (нет сессии)
+        var anon = _factory.CreateClient();
+        var noSession = await anon.GetAsync("/api/events");
+        Assert.Equal(HttpStatusCode.Unauthorized, noSession.StatusCode);
+        await AssertErrorShape(noSession);
     }
 }
 
