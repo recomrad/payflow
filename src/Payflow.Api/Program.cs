@@ -9,6 +9,15 @@ using Payflow.Core;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Ожидаемые ошибки API (401 без сессии, 400 валидации, 404) проходят через
+// ExceptionHandlerMiddleware, а тот пишет каждое такое исключение со всем
+// стеком на уровне Error: на каждой загрузке страницы без входа лог забивается
+// «анонимным» шумом. Фильтр убирает шум этой категории; настоящие
+// необработанные исключения по-прежнему пишутся через LogError в обработчике
+// ниже — у него своя категория (Program), фильтр на него не действует.
+builder.Logging.AddFilter(
+    "Microsoft.AspNetCore.Diagnostics.ExceptionHandlerMiddleware", LogLevel.Critical);
+
 builder.Services.AddSystemd();
 
 var connectionString = builder.Configuration.GetConnectionString("Payflow")
