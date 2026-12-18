@@ -72,6 +72,16 @@ public sealed class HelpApiTests : IDisposable
         Assert.Equal("Вторая версия", await HelpTextAsync());
     }
 
+    /// <summary>Снятый режим «вверх до 1000 ₽» в помощи упоминаться не должен:
+    /// бэкенд его не поддерживает (RoundingModeInfo.TryParseWire → false).</summary>
+    [Fact]
+    public async Task Help_MentionsOnlySupportedRoundingModes()
+    {
+        var text = await HelpTextAsync();
+        Assert.DoesNotContain("1000", text);
+        Assert.Contains("100 ₽", text);
+    }
+
     /// <summary>Пустой файл не остаётся «помощью» — берётся встроенный текст.</summary>
     [Fact]
     public async Task Help_EmptyOverrideFallsBackToBundled()

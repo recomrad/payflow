@@ -439,6 +439,34 @@ if (helpClose) helpClose.addEventListener("click", closeHelpModal);
 const helpBackdrop = $("#help-modal-backdrop");
 if (helpBackdrop) helpBackdrop.addEventListener("click", closeHelpModal);
 
+// ---------- Предупреждение о cookie ----------
+
+// Показывается один раз: отметка в localStorage. В приватном режиме
+// localStorage может быть недоступен — тогда показываем при каждом открытии.
+const COOKIE_BAR_KEY = "***";
+
+function initCookieBar() {
+    const bar = $("#cookie-bar");
+    if (!bar) return;
+
+    let seen = false;
+    try { seen = localStorage.getItem(COOKIE_BAR_KEY) === "1"; } catch { seen = false; }
+    if (seen) return;
+
+    bar.hidden = false;
+
+    const ok = $("#cookie-ok");
+    if (ok) ok.addEventListener("click", () => {
+        bar.hidden = true;
+        try { localStorage.setItem(COOKIE_BAR_KEY, "1"); } catch { /* приватный режим */ }
+    });
+
+    const more = $("#cookie-more");
+    if (more) more.addEventListener("click", openHelpModal);
+}
+
+initCookieBar();
+
 async function switchEvent(id) {
     if (id === currentEventId) return;
     // окно названия закрываем: оно привязано к предыдущему мероприятию,
@@ -660,9 +688,7 @@ async function loadParticipants() {
         participants = ev.participants;
         eventOwnerUserId = null;
         myUserIdFromServer = null;
-        if (ev.settings.roundingMode) {
-            $("#mode").value = ev.settings.roundingMode;
-        }
+        applyRoundingMode(ev.settings.roundingMode);
         renderList();
         return;
     }
@@ -722,8 +748,20 @@ async function removeParticipant(id) {
 // ---------- Настройки активного мероприятия ----------
 
 function applyRoundingMode(mode) {
-    if (mode && $("#mode").value !== mode) {
-        $("#mode").value = mode;
+    const sel = $("#mode");
+    if (!sel) return;
+
+    // Снятый режим (например, «вверх до 1000 ₽») мог остаться в сохранённых
+    // данных: ставим режим по умолчанию, а не пустой селект — иначе расчёт
+    // падает на «Неизвестный режим округления».
+    const known = Array.from(sel.options).some((o) => o.value === mode);
+    const value = known ? mode : "up1";
+    if (sel.value !== value) sel.value = value;
+
+    const ev = getCurrentEvent();
+    if (ev && ev.settings && ev.settings.roundingMode !== value) {
+        ev.settings.roundingMode = value;
+        if (dataMode === "local") writeLocalState();
     }
 }
 

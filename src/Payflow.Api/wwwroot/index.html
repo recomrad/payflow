@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Payflow — расчёт скидываний</title>
-  <link rel="stylesheet" href="styles.css?v=18">
+  <link rel="stylesheet" href="styles.css?v=20">
   <style>
     /* ---- Панель «Друзья»: выезжающая панель поверх контента ----
        На широких экранах — справа сверху, на узких (телефон) — нижний лист
@@ -182,7 +182,6 @@
             <option value="nearest1">до ближайшего рубля</option>
             <option value="up10">вверх до 10 ₽</option>
             <option value="up100">вверх до 100 ₽</option>
-            <option value="up1000">вверх до 1000 ₽</option>
             <option value="noRounding">без округления</option>
           </select>
         </label>
@@ -269,6 +268,18 @@
     </div>
   </div>
 
+  <!-- Предупреждение о cookie: только технические cookie (вход), без аналитики
+       и рекламы. Показывается один раз, отметка — в localStorage. -->
+  <div id="cookie-bar" class="cookie-bar" hidden role="region" aria-label="Использование cookie">
+    <p class="cookie-bar-text">Сайт использует только технические cookie для входа
+       (сессия и защита формы). Аналитические и рекламные cookie не используются.
+       Обработка персональных данных — по 152-ФЗ «О персональных данных».</p>
+    <div class="cookie-bar-actions">
+      <button type="button" class="btn small" id="cookie-more">Подробнее</button>
+      <button type="button" class="btn small primary" id="cookie-ok">Понятно</button>
+    </div>
+  </div>
+
   <footer class="app-footer">
     <p id="storage-hint" class="hint" hidden></p>
     <p>Учёт совместных расходов на мероприятие - кто, кому и сколько должен для
@@ -276,7 +287,7 @@
        <button type="button" class="btn small" id="help-btn">Помощь</button></p>
   </footer>
 
-  <script src="app.js?v=18"></script>
-  <script src="app-friends.js?v=18"></script>
+  <script src="app.js?v=20"></script>
+  <script src="app-friends.js?v=20"></script>
 </body>
 </html>

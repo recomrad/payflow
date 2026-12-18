@@ -135,6 +135,50 @@ body {
     margin-top: 14px;
 }
 
+/* Предупреждение о cookie: узкая полоса внизу, поверх всего. */
+.cookie-bar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 70;
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 14px;
+    background: #111826;
+    color: #eef2f7;
+    box-shadow: 0 -6px 20px rgba(15, 23, 42, .25);
+    font-size: 0.85rem;
+    line-height: 1.45;
+}
+
+.cookie-bar-text {
+    margin: 0;
+    flex: 1 1 auto;
+}
+
+.cookie-bar-actions {
+    display: flex;
+    gap: 8px;
+    flex: 0 0 auto;
+}
+
+@media (max-width: 719px) {
+    .cookie-bar {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 8px;
+        padding: 8px 12px;
+        font-size: 0.8rem;
+    }
+
+    .cookie-bar-actions .btn {
+        flex: 1 1 auto;
+    }
+}
+
 /* Помощь: текст с сервера, окно шире обычного и с прокруткой. */
 #help-modal {
     width: min(560px, calc(100vw - 24px));
