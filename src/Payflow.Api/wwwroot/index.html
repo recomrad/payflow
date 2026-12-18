@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Payflow — расчёт скидываний</title>
-  <link rel="stylesheet" href="styles.css?v=17">
+  <link rel="stylesheet" href="styles.css?v=18">
   <style>
     /* ---- Панель «Друзья»: выезжающая панель поверх контента ----
        На широких экранах — справа сверху, на узких (телефон) — нижний лист
@@ -107,7 +107,7 @@
 <body>
   <header class="app-header">
     <h1>Payflow</h1>
-    <p class="subtitle">Справедливый расчёт скидываний с минимальным числом переводов</p>
+    <p class="subtitle">Баланс совместных расходов</p>
     <div class="auth" id="auth-area">
         <span id="auth-user" class="auth-user"></span>
         <button type="button" class="btn small" id="logout-btn" hidden>Выйти</button>
@@ -258,13 +258,25 @@
     </form>
   </div>
 
+  <!-- Помощь: текст приходит с сервера (GET /api/help), поэтому правку текста
+       не нужно разворачивать вместе с фронтом. -->
+  <div id="help-modal-backdrop" class="pf-modal-backdrop" hidden></div>
+  <div id="help-modal" class="pf-modal" hidden role="dialog" aria-modal="true" aria-labelledby="help-title">
+    <h3 id="help-title">Помощь</h3>
+    <div id="help-text" class="help-text" aria-live="polite">Загрузка…</div>
+    <div class="pf-modal-actions">
+      <button type="button" class="btn small" id="help-close">Закрыть</button>
+    </div>
+  </div>
+
   <footer class="app-footer">
     <p id="storage-hint" class="hint" hidden></p>
-    <p>Одинаковые имена — разные участники; они не объединяются при расчёте.
-       Удаление мероприятия удаляет и его участников — действие необратимо.</p>
+    <p>Учёт совместных расходов на мероприятие - кто, кому и сколько должен для
+       справедливого баланса вложений каждого участника, с минимальным количеством переводов.
+       <button type="button" class="btn small" id="help-btn">Помощь</button></p>
   </footer>
 
-  <script src="app.js?v=17"></script>
-  <script src="app-friends.js?v=17"></script>
+  <script src="app.js?v=18"></script>
+  <script src="app-friends.js?v=18"></script>
 </body>
 </html>

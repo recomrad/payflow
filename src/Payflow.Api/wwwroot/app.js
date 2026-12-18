@@ -402,6 +402,43 @@ function closeEventNameModal() {
     show($("#event-modal-error"), "");
 }
 
+// ---------- Помощь (текст приходит с сервера) ----------
+
+// Текст помощи не зашит в JS: GET /api/help. Правка текста на сервере
+// (help.txt рядом с базой) видна сразу — без разворота фронта и ?v=.
+function openHelpModal() {
+    const modal = $("#help-modal");
+    const backdrop = $("#help-modal-backdrop");
+    const text = $("#help-text");
+    if (!modal || !backdrop) return;
+
+    if (text) text.textContent = "Загрузка…";
+    backdrop.hidden = false;
+    modal.hidden = false;
+
+    api("/api/help")
+        .then((data) => {
+            if (text) text.textContent = (data && data.text) ? data.text : "Текст помощи пуст.";
+        })
+        .catch(() => {
+            if (text) text.textContent = "Не удалось загрузить помощь.";
+        });
+}
+
+function closeHelpModal() {
+    const modal = $("#help-modal");
+    const backdrop = $("#help-modal-backdrop");
+    if (modal) modal.hidden = true;
+    if (backdrop) backdrop.hidden = true;
+}
+
+const helpBtn = $("#help-btn");
+if (helpBtn) helpBtn.addEventListener("click", openHelpModal);
+const helpClose = $("#help-close");
+if (helpClose) helpClose.addEventListener("click", closeHelpModal);
+const helpBackdrop = $("#help-modal-backdrop");
+if (helpBackdrop) helpBackdrop.addEventListener("click", closeHelpModal);
+
 async function switchEvent(id) {
     if (id === currentEventId) return;
     // окно названия закрываем: оно привязано к предыдущему мероприятию,
@@ -1257,6 +1294,12 @@ const friendsBackdrop = $("#friends-backdrop");
 if (friendsBackdrop) friendsBackdrop.addEventListener("click", () => setFriendsPanelVisible(false));
 document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;
+    // Помощь открывается из подвала — закрываем её первой.
+    const help = $("#help-modal");
+    if (help && help.hidden === false) {
+        closeHelpModal();
+        return;
+    }
     // Модалка названия приоритетнее панели «Друзья»: закрываем ту, что сверху.
     const modal = $("#event-modal");
     if (modal && modal.hidden === false) {

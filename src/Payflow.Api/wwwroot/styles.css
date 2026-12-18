@@ -135,6 +135,21 @@ body {
     margin-top: 14px;
 }
 
+/* Помощь: текст с сервера, окно шире обычного и с прокруткой. */
+#help-modal {
+    width: min(560px, calc(100vw - 24px));
+}
+
+.help-text {
+    margin: 0;
+    white-space: pre-wrap;
+    font-size: 0.92rem;
+    line-height: 1.55;
+    color: var(--text);
+    max-height: min(60vh, 520px);
+    overflow-y: auto;
+}
+
 @media (max-width: 719px) {
     .pf-modal {
         left: 0;

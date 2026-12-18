@@ -51,6 +51,15 @@ public static class PayflowEndpoints
                 });
         });
 
+        // ---------- Помощь ----------
+
+        // Текст помощи приходит с сервера, чтобы правку текста не нужно было
+        // разворачивать вместе с фронтом. Публичный (без сессии): помощь нужна
+        // и в локальном режиме. Приоритет — help.txt рядом с базой, иначе
+        // встроенный текст (HelpTextService.Default).
+        g.MapGet("/help", (IConfiguration config) =>
+            Results.Ok(new { text = HelpTextService.Load(config) }));
+
         // ---------- Авторизация (OAuth 2.0, Яндекс ID) ----------
 
         // Шаг 1: редирект к странице входа Яндекса (state — в HttpOnly-cookie).
