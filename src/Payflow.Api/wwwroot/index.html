@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Payflow — расчёт скидываний</title>
-  <link rel="stylesheet" href="styles.css?v=15">
+  <link rel="stylesheet" href="styles.css?v=17">
   <style>
     /* ---- Панель «Друзья»: выезжающая панель поверх контента ----
        На широких экранах — справа сверху, на узких (телефон) — нижний лист
@@ -57,6 +57,50 @@
         transform: translateY(14px);
       }
       .friends-panel.is-open { transform: none; }
+    }
+
+    /* ---- Окно «Пригласить на мероприятие» ----
+       Открывается из строки друга. На десктопе выезжает ЛЕВЕЕ панели «Друзья»
+       (там, где есть место), на узких экранах — поверх панели по центру. */
+    .invite-panel {
+      position: fixed; z-index: 62;
+      top: 64px; right: 12px;
+      width: min(360px, calc(100vw - 24px));
+      background: #fff; border: 1px solid #ddd; border-radius: 12px;
+      box-shadow: 0 10px 30px rgba(16, 24, 40, .18);
+      padding: 10px 12px 14px;
+      transform: translateX(10px); opacity: .97;
+      transition: transform .18s ease, opacity .18s ease;
+    }
+    .invite-panel.is-open { transform: none; opacity: 1; }
+    .invite-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: 600; padding: 2px 0 8px; }
+    .invite-head .btn { flex: 0 0 auto; }
+    .invite-panel label { display: block; font-size: .9rem; color: #5a6472; padding: 2px 0 4px; }
+    .invite-panel select {
+      display: block; width: 100%; box-sizing: border-box;
+      padding: 8px 10px; margin-bottom: 8px;
+      border: 1px solid #d8dee6; border-radius: 8px;
+      font-size: 1rem; background: #fff; color: #1c2430;
+    }
+
+    /* Десктоп: левее панели «Друзья» (её ширина 420px + отступы 12px). */
+    @media (min-width: 860px) {
+      .invite-panel { right: calc(12px + min(420px, calc(100vw - 24px)) + 12px); }
+    }
+    /* Узкий экран: поверх панели «Друзья», по центру экрана, с затемнением —
+       иначе окно сливается с панелью и не читается как диалог. */
+    .invite-backdrop { position: fixed; inset: 0; z-index: 61; background: rgba(16, 24, 40, .35); }
+
+    @media (max-width: 859px) {
+      .invite-panel {
+        left: 50%; right: auto; top: 50%;
+        transform: translate(-50%, -46%);
+      }
+      .invite-panel.is-open { transform: translate(-50%, -50%); }
+    }
+    /* На десктопе окно стоит рядом с панелью «Друзья» — затемнение не нужно. */
+    @media (min-width: 860px) {
+      .invite-backdrop { display: none; }
     }
   </style>
 </head>
@@ -173,6 +217,29 @@
     <div class="friends-section"><b>Исходящие</b><div id="friends-outgoing"></div></div>
   </div>
 
+  <!-- Окно «Пригласить на мероприятие»: открывается из строки друга в панели
+       «Друзья». Список мероприятий — только те, где друг ещё не участник. -->
+  <div id="invite-backdrop" class="invite-backdrop" hidden></div>
+  <div id="invite-panel" class="invite-panel" hidden role="dialog" aria-modal="true" aria-labelledby="invite-title">
+    <div class="invite-head">
+      <span id="invite-title">Пригласить на мероприятие</span>
+      <button type="button" class="btn small" id="invite-close" aria-label="Закрыть окно приглашения">×</button>
+    </div>
+    <p class="hint" id="invite-friend"></p>
+    <label for="invite-event-select">Мероприятие</label>
+    <select id="invite-event-select"></select>
+    <label for="invite-role-select">Роль в мероприятии</label>
+    <select id="invite-role-select">
+      <option value="viewer">зритель</option>
+      <option value="editor">редактор</option>
+    </select>
+    <p class="error" id="invite-error" role="alert" hidden></p>
+    <div class="pf-modal-actions">
+      <button type="button" class="btn small primary" id="invite-submit">Пригласить</button>
+      <button type="button" class="btn small" id="invite-cancel">Отмена</button>
+    </div>
+  </div>
+
   <!-- Название мероприятия: модальное окно, открывается только по
        «Новое»/«Переименовать». Инлайн-строки больше нет — поле не должно
        выглядеть доступным, когда действия нет. -->
@@ -197,7 +264,7 @@
        Удаление мероприятия удаляет и его участников — действие необратимо.</p>
   </footer>
 
-  <script src="app.js?v=15"></script>
-  <script src="app-friends.js?v=15"></script>
+  <script src="app.js?v=17"></script>
+  <script src="app-friends.js?v=17"></script>
 </body>
 </html>

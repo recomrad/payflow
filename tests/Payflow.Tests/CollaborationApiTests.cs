@@ -656,6 +656,83 @@ public sealed class CollaborationApiTests : IDisposable
         Assert.Equal(1, body.RootElement.GetProperty("participantCount").GetInt32());
     }
 
+    private sealed record InvEvent(Guid Id, string Name, string MyRole);
+
+    private async Task<List<InvEvent>> InvitableAsync(Guid userId)
+    {
+        var resp = await _ivan.GetAsync($"/api/events/invitable?userId=" + S(userId));
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        return (await resp.Content.ReadFromJsonAsync<List<InvEvent>>(TestJson.Options))!;
+    }
+
+    /// <summary>Окно «Пригласить на мероприятие»: в списке только мероприятия, где
+    /// у друга ещё нет строки участника; у меня — роль owner.</summary>
+    [Fact]
+    public async Task Invitable_ExcludesEventsWhereFriendAlreadyParticipant()
+    {
+        var petrov = PetrovClient();
+        var petrovId = PetrovId();
+        await MakeFriendsAsync(petrov, petrovId);
+
+        var withFriend = await CreateEventAsync("С другом");
+        var withoutFriend = await CreateEventAsync("Без друга");
+
+        var add = await _ivan.PostAsJsonAsync($"/api/events/{withFriend}/participants", new
+        {
+            name = "Петро Петинов", paidAmount = 0, noShare = false, role = "participant",
+            userId = petrovId, inviteRole = "viewer",
+        });
+        Assert.Equal(HttpStatusCode.Created, add.StatusCode);
+
+        var list = await InvitableAsync(petrovId);
+        Assert.DoesNotContain(list, e => e.Id == withFriend);
+        Assert.Contains(list, e => e.Id == withoutFriend && e.MyRole == "owner");
+    }
+
+    /// <summary>Чужое мероприятие с ролью editor попадает в список (состав я могу
+    /// менять), с ролью viewer — нет. Цель приглашения — третий пользователь:
+    /// владелец мероприятия всегда уже участник, поэтому Петро как цель
+    /// в список не попадает (проверяется в первом тесте).</summary>
+    [Fact]
+    public async Task Invitable_IncludesEditorEvents_ExcludesViewerEvents()
+    {
+        var petrov = PetrovClient();
+        var userAId = UserId("CODE_USER_A");
+
+        var editorCreated = await petrov.PostAsJsonAsync("/api/events", new { name = "Чужое с редактором" });
+        var editorId = Guid.Parse(System.Text.Json.JsonDocument.Parse(await editorCreated.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("id").GetString()!);
+        var viewerCreated = await petrov.PostAsJsonAsync("/api/events", new { name = "Чужое зрителем" });
+        var viewerId = Guid.Parse(System.Text.Json.JsonDocument.Parse(await viewerCreated.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("id").GetString()!);
+
+        Assert.Equal(HttpStatusCode.OK, (await petrov.PostAsJsonAsync($"/api/events/{editorId}/share",
+            new { email = "ivan@example.com", role = "editor" })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await petrov.PostAsJsonAsync($"/api/events/{viewerId}/share",
+            new { email = "ivan@example.com", role = "viewer" })).StatusCode);
+
+        // Иван принимает оба приглашения: мероприятия появляются в его списке,
+        // но состав менять можно только у редакторского.
+        Assert.Equal(HttpStatusCode.OK, (await _ivan.PostAsync($"/api/events/{editorId}/share/accept", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await _ivan.PostAsync($"/api/events/{viewerId}/share/accept", null)).StatusCode);
+
+        var list = await InvitableAsync(userAId);
+        Assert.Contains(list, e => e.Id == editorId && e.MyRole == "editor");
+        Assert.DoesNotContain(list, e => e.Id == viewerId);
+    }
+
+    /// <summary>Без userId — 400 (кого приглашать?), без входа — 401.</summary>
+    [Fact]
+    public async Task Invitable_RequiresUserIdAndSession()
+    {
+        var noUser = await _ivan.GetAsync("/api/events/invitable");
+        Assert.Equal(HttpStatusCode.BadRequest, noUser.StatusCode);
+
+        var anon = _factory.CreateClient();
+        var noSession = await anon.GetAsync("/api/events/invitable?userId=" + S(PetrovId()));
+        Assert.Equal(HttpStatusCode.Unauthorized, noSession.StatusCode);
+    }
+
     /// <summary>После accept строка уже есть: повторное «добавить» того же
     /// пользователя — 400 (дубль запрещён), сумму меняют через PATCH.</summary>
     [Fact]

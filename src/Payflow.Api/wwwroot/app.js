@@ -1239,6 +1239,7 @@ function setFriendsPanelVisible(visible) {
         panel.classList.remove("is-open");
         panel.hidden = true;
         if (backdrop) backdrop.hidden = true;
+        if (typeof window.pfCloseInvitePanel === "function") window.pfCloseInvitePanel();
         if (window.PayflowFriends) window.PayflowFriends.close();
     }
 }
@@ -1260,6 +1261,12 @@ document.addEventListener("keydown", (e) => {
     const modal = $("#event-modal");
     if (modal && modal.hidden === false) {
         closeEventNameModal();
+        return;
+    }
+    // Окно «Пригласить на мероприятие» поверх панели «Друзья»: сначала закрыем его.
+    const invite = $("#invite-panel");
+    if (invite && invite.hidden === false) {
+        if (typeof window.pfCloseInvitePanel === "function") window.pfCloseInvitePanel();
         return;
     }
     const panel = $("#friends-panel");

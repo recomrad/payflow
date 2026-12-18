@@ -2,7 +2,8 @@
 // Зависимости от app.js: api(path, options) — промис, бросает Error с русским
 // сообщением сервера; renderFriendsCount(n); window.pfCurrentEventId().
 // Разметка (index.html): #friends-panel, #friend-search, #friend-search-results,
-// #friends-list, #friends-incoming, #friends-outgoing.
+// #friends-list, #friends-incoming, #friends-outgoing, #invite-panel (окно
+// «Пригласить на мероприятие»: #invite-event-select, #invite-role-select).
 // Роли мероприятия на сервере: viewer | editor (нижний регистр, нормализуется).
 // Подключается после app.js; кнопка «Друзья» видна только вошедшим.
 
@@ -11,7 +12,6 @@
 
     var searchTimer = null;
     var invitesTimer = null;
-    var eventsCache = null;
 
     function $(id) { return document.getElementById(id); }
 
@@ -42,10 +42,6 @@
         return typeof sessionInfo !== "undefined" && sessionInfo && sessionInfo.authenticated;
     }
 
-    function currentEventId() {
-        return (typeof window.pfCurrentEventId === "function") ? window.pfCurrentEventId() : null;
-    }
-
     function roleLabel(role) { return role === "editor" ? "редактор" : "зритель"; }
 
     // Ждём, пока app.js получит /api/session (иначе запросы уйдут без кук).
@@ -59,34 +55,123 @@
         }, 500);
     }
 
-    // ---------- Мероприятия (кэш для «+участник») ----------
+    // ---------- Окно «Пригласить на мероприятие» ----------
 
-    function loadEvents() {
-        return api("/api/events").then(function (data) {
-            eventsCache = Array.isArray(data) ? data
-                : (data && Array.isArray(data.items) ? data.items : []);
-            return eventsCache;
-        }).catch(function (e) {
-            toast(e.message || "Не удалось загрузить мероприятия", true);
-            return eventsCache || [];
-        });
+    function invitePanel() { return $("invite-panel"); }
+
+    function inviteError(text) {
+        var err = $("invite-error");
+        if (!err) return;
+        err.textContent = text || "";
+        err.hidden = !text;
     }
 
-    function eventOptions() {
-        var cur = currentEventId();
-        var html = '<option value="">мероприятие</option>';
-        (eventsCache || []).forEach(function (e) {
-            if (!e || !e.id) return;
-            html += '<option value="' + esc(e.id) + '"' + (cur === e.id ? ' selected' : '') + '>' +
-                esc(e.name || "Мероприятие") + '</option>';
-        });
-        return html;
+    function openInvite(id, name) {
+        var panel = invitePanel();
+        if (!panel || !id) return;
+
+        panel.dataset.friendId = id;
+        panel.dataset.friendName = name || "";
+
+        var friend = $("invite-friend");
+        if (friend) friend.textContent = name ? ("Друг: " + name) : "";
+
+        var sel = $("invite-event-select");
+        if (sel) {
+            sel.innerHTML = '<option value="">--- загрузка мероприятий ---</option>';
+            sel.disabled = true;
+        }
+        inviteError("");
+
+        var backdrop = $("invite-backdrop");
+        if (backdrop) backdrop.hidden = false;
+
+        panel.hidden = false;
+        requestAnimationFrame(function () { panel.classList.add("is-open"); });
+
+        // Только мероприятия, где у меня есть право редактирования и у друга
+        // ещё нет строки участника (иначе добавление дало бы 400 «уже добавлен»).
+        api("/api/events/invitable?userId=" + encodeURIComponent(id))
+            .then(function (list) {
+                var items = Array.isArray(list) ? list : [];
+                var html = '<option value="">--- выбор мероприятия ---</option>';
+                items.forEach(function (e) {
+                    if (!e || !e.id) return;
+                    html += '<option value="' + esc(e.id) + '">' + esc(e.name || "Мероприятие") + '</option>';
+                });
+                if (sel) {
+                    sel.innerHTML = html;
+                    sel.disabled = items.length === 0;
+                }
+                if (!items.length) {
+                    inviteError("Нет мероприятий, куда можно пригласить: у друга уже есть строка во всех доступных мероприятиях.");
+                }
+            })
+            .catch(function (e) {
+                if (sel) {
+                    sel.innerHTML = '<option value="">--- мероприятия недоступны ---</option>';
+                    sel.disabled = true;
+                }
+                inviteError(e.message || "Не удалось загрузить мероприятия.");
+            });
     }
 
-    function applyCurrentEvent() {
-        var cur = currentEventId();
-        if (!cur) return;
-        document.querySelectorAll("[data-event-select]").forEach(function (sel) { sel.value = cur; });
+    function closeInvite() {
+        var panel = invitePanel();
+        if (!panel) return;
+        var backdrop = $("invite-backdrop");
+        if (backdrop) backdrop.hidden = true;
+        panel.classList.remove("is-open");
+        panel.hidden = true;
+        delete panel.dataset.friendId;
+        delete panel.dataset.friendName;
+    }
+    // app.js закрывает это окно по Escape и при закрытии панели «Друзья».
+    window.pfCloseInvitePanel = closeInvite;
+
+    function submitInvite() {
+        var panel = invitePanel();
+        if (!panel) return;
+        var id = panel.dataset.friendId;
+        if (!id) { closeInvite(); return; }
+
+        var sel = $("invite-event-select");
+        var evId = sel ? sel.value : "";
+        if (!evId) {
+            inviteError("Выберите мероприятие.");
+            return;
+        }
+
+        var roleSel = $("invite-role-select");
+        var role = roleSel ? roleSel.value : "viewer";
+        var name = panel.dataset.friendName || "";
+
+        // Привязка к аккаунту: друг появляется в списке участников у нас, ему
+        // уходит приглашение (viewer|editor). Отклонит — доступ не получит,
+        // но в нашем мероприятии останется.
+        api("/api/events/" + evId + "/participants", {
+            method: "POST",
+            body: JSON.stringify({
+                name: name,
+                paidAmount: 0,
+                noShare: false,
+                role: "participant",
+                userId: id,
+                inviteRole: role
+            })
+        })
+            .then(function (res) {
+                toast(res && res.invited === false
+                    ? "Добавлен в участники (доступ уже есть)"
+                    : "Добавлен в участники; приглашение отправлено (" + roleLabel(role) + ")");
+                closeInvite();
+                loadInvites();
+                loadAll();
+                if (typeof window.pfReloadParticipants === "function") window.pfReloadParticipants();
+            })
+            .catch(function (e) {
+                inviteError(e.message || "Не удалось добавить участника");
+            });
     }
 
     // ---------- Поиск пользователей (все зарегистрированные; друзья первыми) ----------
@@ -96,18 +181,25 @@
     function renderSearch(list) {
         var box = $("friend-search-results");
         if (!box) return;
-        if (!list || !list.length) {
-            box.innerHTML = '<div class="friends-empty">Никого не найдено. Введите имя зарегистрированного пользователя.</div>';
-            return;
-        }
+        var all = Array.isArray(list) ? list : [];
+
+        // Уже добавленные друзья в результатах не нужны: они и так в списке
+        // «Друзья» ниже, а кнопка «Запрос» им не нужна.
         var friendIds = {};
         (window.__pfFriendIds || []).forEach(function (id) { friendIds[id] = true; });
-        box.innerHTML = list.map(function (u) {
+        var visible = all.filter(function (u) { return u && !friendIds[u.userId]; });
+
+        if (!visible.length) {
+            box.innerHTML = '<div class="friends-empty">' + (all.length
+                ? 'Все найденные уже в друзьях.'
+                : 'Никого не найдено. Введите имя зарегистрированного пользователя.') + '</div>';
+            return;
+        }
+
+        box.innerHTML = visible.map(function (u) {
             return '<div class="friends-row"><span class="name">' + esc(u.displayName || u.userId) + '</span>' +
                 (u.email ? '<span class="badge">' + esc(u.email) + '</span>' : '') +
-                (friendIds[u.userId]
-                    ? '<span class="badge">уже в друзьях</span>'
-                    : '<button type="button" class="btn small" data-action="request" data-id="' + esc(u.userId) + '">Запрос</button>') +
+                '<button type="button" class="btn small" data-action="request" data-id="' + esc(u.userId) + '">Запрос</button>' +
                 '</div>';
         }).join("");
     }
@@ -133,12 +225,11 @@
         var list = $("friends-list");
         if (list) {
             list.innerHTML = friends.map(function (f) {
+                var name = f.displayName || f.otherUserId;
                 return '<div class="friends-row" data-friend="' + esc(f.otherUserId) + '">' +
-                    '<span class="name">' + esc(f.displayName || f.otherUserId) + '</span>' +
-                    '<select data-event-select title="Мероприятие">' + eventOptions() + '</select>' +
-                    '<select data-role-select title="Роль в мероприятии">' +
-                    '<option value="viewer">зритель</option><option value="editor">редактор</option></select>' +
-                    '<button type="button" class="btn small" data-action="add-member" data-id="' + esc(f.otherUserId) + '">+участник</button>' +
+                    '<span class="name">' + esc(name) + '</span>' +
+                    '<button type="button" class="btn small" data-action="invite-event" data-id="' + esc(f.otherUserId) +
+                        '" data-name="' + esc(name) + '">Пригласить на мероприятие</button>' +
                     '<button type="button" class="btn small danger" data-action="remove-friend" data-id="' + esc(f.otherUserId) + '">Удалить</button>' +
                     '</div>';
             }).join("") || '<div class="friends-empty">Пока нет друзей. Найдите человека в поиске выше и отправьте запрос.</div>';
@@ -166,7 +257,6 @@
         var count = $("friends-panel-count");
         if (count) count.textContent = n + "/200";
         if (typeof window.renderFriendsCount === "function") window.renderFriendsCount(n);
-        applyCurrentEvent();
     }
 
     function loadAll() {
@@ -258,39 +348,12 @@
             return;
         }
 
-        if (action === "add-member") {
+        if (action === "invite-event") {
             if (!id) return;
-            var sel = row ? row.querySelector("[data-event-select]") : null;
-            var evId = sel ? sel.value : "";
-            if (!evId) { toast("Сначала выберите мероприятие в списке рядом с другом", true); return; }
-            var roleSel = row ? row.querySelector("[data-role-select]") : null;
-            var role = roleSel ? roleSel.value : "viewer";
+            var nameAttr = btn.getAttribute("data-name");
             var nameEl = row ? row.querySelector(".name") : null;
-            var name = nameEl ? nameEl.textContent.trim() : "";
-
-            // Привязка к аккаунту: друг сразу появляется в списке участников у нас,
-            // ему уходит приглашение (viewer|editor). Отклонит — он не получит доступ,
-            // но в нашем мероприятии останется.
-            api("/api/events/" + evId + "/participants", {
-                method: "POST",
-                body: JSON.stringify({
-                    name: name,
-                    paidAmount: 0,
-                    noShare: false,
-                    role: "participant",
-                    userId: id,
-                    inviteRole: role
-                })
-            })
-                .then(function (res) {
-                    toast(res && res.invited === false
-                        ? "Добавлен в участники (доступ уже есть)"
-                        : "Добавлен в участники; приглашение отправлено (" + roleLabel(role) + ")");
-                    loadInvites();
-                    loadAll();
-                    if (typeof window.pfReloadParticipants === "function") window.pfReloadParticipants();
-                })
-                .catch(function (e) { toast(e.message || "Не удалось добавить участника", true); });
+            var name = (nameAttr || (nameEl ? nameEl.textContent : "") || "").trim();
+            openInvite(id, name);
             return;
         }
 
@@ -321,8 +384,17 @@
         var panel = $("friends-panel");
         if (panel) panel.addEventListener("click", actionHandler);
 
+        var invite = invitePanel();
+        if (invite) {
+            var inviteBackdrop = $("invite-backdrop");
+            if (inviteBackdrop) inviteBackdrop.addEventListener("click", closeInvite);
+            $("invite-close").addEventListener("click", closeInvite);
+            $("invite-cancel").addEventListener("click", closeInvite);
+            $("invite-submit").addEventListener("click", submitInvite);
+        }
+
         whenAuthed(function () {
-            loadEvents().then(function () { loadAll(); });
+            loadAll();
             loadInvites();
             if (!invitesTimer) invitesTimer = setInterval(loadInvites, 30000);
         });
@@ -331,13 +403,14 @@
     window.PayflowFriends = {
         open: function () {
             whenAuthed(function () {
-                loadEvents().then(function () { loadAll(); });
+                loadAll();
                 loadInvites();
             });
         },
         close: function () {
             var box = $("friend-search-results");
             if (box) box.innerHTML = "";
+            closeInvite();
         },
         init: init
     };

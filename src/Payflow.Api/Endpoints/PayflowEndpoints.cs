@@ -178,6 +178,19 @@ public static class PayflowEndpoints
         g.MapGet("/events", (IAppScope scope, EventService svc) =>
             Results.Ok(svc.List(scope.User.Id)));
 
+        // Мероприятия, куда можно пригласить пользователя: у меня есть право
+        // редактирования (владелец или член-редактор), а у него ещё нет строки
+        // участника. Список для окна «Пригласить на мероприятие» в панели «Друзья».
+        g.MapGet("/events/invitable", (IAppScope scope, EventService svc, [FromQuery] Guid? userId) =>
+        {
+            if (userId is null)
+            {
+                return Results.Json(new { message = "Укажите пользователя (userId)." }, statusCode: 400);
+            }
+
+            return Results.Ok(svc.Invitable(scope.User.Id, userId.Value));
+        });
+
         // Создание мероприятия (название опциональное, до 100 символов).
         g.MapPost("/events", (IAppScope scope, EventService svc, CreateEventPayload? payload) =>
         {

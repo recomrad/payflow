@@ -73,6 +73,57 @@ public sealed class EventService
     }
 
     /// <summary>
+    /// Мероприятия, куда можно пригласить пользователя: у меня есть право
+    /// редактирования (владелец или член-редактор), а у него ещё нет строки
+    /// участника. Гостевые мероприятия, где я зритель, не предлагаются —
+    /// состав там менять нельзя. Список для окна «Пригласить на мероприятие».
+    /// </summary>
+    public IReadOnlyList<EventDto> Invitable(Guid userId, Guid targetUserId)
+    {
+        var ownedIds = _db.ExpenseEvents.Where(e => e.OwnerUserId == userId).Select(e => e.Id).ToList();
+        var editorIds = _db.EventMembers
+            .Where(m => m.UserId == userId && m.Role == "editor" && !m.Pending)
+            .Select(m => m.EventId)
+            .ToList();
+
+        var candidateIds = ownedIds.Concat(editorIds).Distinct().ToList();
+        if (candidateIds.Count == 0)
+        {
+            return Array.Empty<EventDto>();
+        }
+
+        // У кого из кандидатов уже есть строка участника — тех не предлагаем.
+        var takenIds = new HashSet<Guid>(_db.EventParticipants
+            .Where(p => candidateIds.Contains(p.EventId) && p.UserId == targetUserId)
+            .Select(p => p.EventId));
+
+        var counts = _db.EventParticipants
+            .Where(p => candidateIds.Contains(p.EventId))
+            .GroupBy(p => p.EventId)
+            .Select(g => new { EventId = g.Key, Count = g.Count() })
+            .ToList()
+            .ToDictionary(x => x.EventId, x => x.Count);
+
+        var ownedSet = new HashSet<Guid>(ownedIds);
+        var events = _db.ExpenseEvents.AsNoTracking()
+            .Where(e => candidateIds.Contains(e.Id))
+            .ToList();
+
+        return events
+            .Where(e => !takenIds.Contains(e.Id))
+            .OrderBy(e => e.CreatedAtUtc)
+            .ThenBy(e => e.Name)
+            .Select(e => new EventDto(
+                e.Id,
+                e.Name,
+                e.CreatedAtUtc,
+                e.UpdatedAtUtc,
+                counts.TryGetValue(e.Id, out var c) ? c : 0,
+                ownedSet.Contains(e.Id) ? "owner" : "editor"))
+            .ToList();
+    }
+
+    /// <summary>
     /// Мероприятие по id; бросает <see cref="NotFoundException"/> (404), если
     /// его нет или оно принадлежит другому пользователю.
     /// </summary>
