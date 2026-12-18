@@ -159,6 +159,12 @@ body {
     flex: 1 1 auto;
 }
 
+/* Атрибут hidden обязан перебивать display: flex, иначе «Понятно» ставит флаг,
+   а полоса остаётся на экране (display из класса важнее [hidden] из UA-стилей). */
+.cookie-bar[hidden] {
+    display: none;
+}
+
 .cookie-bar-actions {
     display: flex;
     gap: 8px;
